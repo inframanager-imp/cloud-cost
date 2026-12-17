@@ -85,7 +85,7 @@ from azure_fetcher import (fetch_cost_data, fetch_activity_logs, resolve_caller_
 from email_report import send_report_email, send_test_email, _build_report_html, send_custom_report, preview_custom_report, build_client_report_html
 from chatbot import process_chat_message
 from resource_config_display import build_display_payload, enrich_list_row
-from budget_manager import check_budgets, check_data_freshness
+from budget_manager import check_budgets, check_data_freshness, check_integration_alerts
 from slack_notifier import test_webhook as slack_test_webhook
 
 app = Flask(__name__)
@@ -99,6 +99,11 @@ ADMIN_PASSWORD_HASH = generate_password_hash(os.getenv("ADMIN_PASSWORD", "admin"
 
 # Initialize database
 init_db()
+
+# tenant_integrations lives outside init_db(), which returns early on
+# Postgres; this helper emits engine-appropriate DDL and runs on both.
+from database import ensure_integrations_schema
+ensure_integrations_schema()
 
 # Clear stale sync status on startup (prevents stuck "running" state after restart)
 try:
@@ -4678,6 +4683,14 @@ def _run_auto_sync():
         activity_sync_status = {"running": False, "message": f"Auto-sync done: {total_events} events", "progress": 100}
         print(f"[Auto-Sync] Complete — {total_records} cost records, {total_events} activity events")
 
+        # Integrations have no row in `budgets`, so their budget breaches
+        # and renewal reminders are swept here, once per tick for every
+        # tenant. Each alert is logged and fires only once per key.
+        try:
+            check_integration_alerts()
+        except Exception as _ia_err:
+            print(f"[Integrations] Alert check failed: {type(_ia_err).__name__}")
+
     except Exception as e:
         print(f"[Auto-Sync] Error: {e}")
         sync_status = {"running": False, "message": f"Auto-sync failed: {str(e)}", "progress": 0}
@@ -6739,6 +6752,20 @@ def _sync_manual_saas_cost(tenant_id):
             )
     conn.commit()
     conn.close()
+
+
+# ── Integrations page (registry-driven) ──────────────────────────────────
+from integrations_api import register_integrations_api
+from database import update_integration_settings as _upd_intg_settings
+
+register_integrations_api(
+    app,
+    login_required=login_required,
+    current_tenant_id=current_tenant_id,
+    legacy_manual_mirror=_sync_manual_saas_cost,
+    get_integration_settings=get_integration_settings,
+    save_integration_settings=_upd_intg_settings,
+)
 
 
 def _apply_openai_chatgpt_cost(tenant_id):

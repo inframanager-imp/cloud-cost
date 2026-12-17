@@ -38,3 +38,7 @@ logs/
 *.swp
 *.swo
 .claude/
+
+# Credential encryption key for integrations (crypto_box.py).
+# Generated per-environment at first use; never commit it.
+.credential_key
