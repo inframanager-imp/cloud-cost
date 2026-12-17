@@ -397,3 +397,189 @@ def check_data_freshness() -> list:
                     webhook_url=SLACK_WEBHOOK_URL,
                 )
     return stale
+
+
+# ─── Integration budget alerts and renewal reminders ─────────────────────────
+# Integrations are not cloud providers and have no row in `budgets`, so they
+# get their own check. It reuses this module's SMTP settings and runs from the
+# same scheduler tick as check_budgets().
+
+INTEGRATION_RENEWAL_DAYS = 14
+
+
+def _integration_smtp(tenant_id):
+    """SMTP config for a tenant, or None when that tenant hasn't set one up.
+    Per-tenant SMTP is the tenant's own responsibility; a missing one is not
+    an error, so this returns quietly."""
+    from database import get_email_settings
+    s = get_email_settings(tenant_id or 1) or {}
+    host, user, pw = s.get("smtp_host", ""), s.get("smtp_user", ""), s.get("smtp_password", "")
+    if not (host and user and pw):
+        return None
+    return {
+        "host": host, "port": s.get("smtp_port", 587), "user": user, "password": pw,
+        "from": s.get("smtp_from", "") or user, "use_tls": s.get("smtp_use_tls", True),
+    }
+
+
+def _send_integration_email(tenant_id, to_email, subject, body_html):
+    import smtplib
+    import ssl
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    cfg = _integration_smtp(tenant_id)
+    if not cfg or not to_email:
+        return False
+    try:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = cfg["from"]
+        msg["To"] = to_email
+        msg.attach(MIMEText(body_html, "html"))
+
+        if cfg["port"] == 465:
+            server = smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30,
+                                      context=ssl.create_default_context())
+        elif cfg["use_tls"]:
+            server = smtplib.SMTP(cfg["host"], cfg["port"], timeout=30)
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+        else:
+            server = smtplib.SMTP(cfg["host"], cfg["port"], timeout=30)
+        server.login(cfg["user"], cfg["password"])
+        server.sendmail(cfg["from"], [to_email], msg.as_string())
+        server.quit()
+        return True
+    except Exception as exc:
+        print("[Integrations] Alert email failed: %s" % type(exc).__name__)
+        return False
+
+
+def _integration_email_shell(title, lines, accent):
+    rows = "".join(
+        "<tr><td style='padding:6px 0;color:#475569;font-size:13px'>%s</td>"
+        "<td style='padding:6px 0;text-align:right;font-weight:600;font-size:13px'>%s</td></tr>"
+        % (k, v) for k, v in lines)
+    return (
+        "<html><body style='margin:0;background:#f1f5f9;font-family:system-ui,-apple-system,"
+        "Segoe UI,Roboto,sans-serif'>"
+        "<div style='max-width:540px;margin:28px auto;background:#fff;border-radius:12px;overflow:hidden;"
+        "box-shadow:0 2px 12px rgba(15,23,42,.1)'>"
+        "<div style='background:%s;color:#fff;padding:18px 22px;font-size:16px;font-weight:600'>%s</div>"
+        "<div style='padding:20px 22px'><table style='width:100%%;border-collapse:collapse'>%s</table>"
+        "<p style='margin:18px 0 0;font-size:12px;color:#64748b'>Sent by Cloud Cost Analyzer · "
+        "Integrations</p></div></div></body></html>" % (accent, title, rows))
+
+
+def _alert_already_sent(conn, tenant_id, tool_id, kind, key):
+    row = conn.execute(
+        "SELECT 1 FROM integration_alert_log WHERE tenant_id IS ? AND tool_id=? "
+        "AND kind=? AND alert_key=?",
+        (tenant_id, tool_id, kind, key),
+    ).fetchone()
+    return row is not None
+
+
+def check_integration_alerts(tenant_filter: int = None) -> list:
+    """Budget breaches and upcoming renewals for connected integrations.
+
+    Each alert fires once per key -- the month for a budget, the renewal date
+    for a reminder -- so a 30-minute scheduler tick does not re-send it.
+    """
+    from datetime import date, datetime, timedelta
+    from database import get_db
+    import integrations_registry as reg
+
+    fired = []
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM tenant_integrations WHERE connected=1"
+        ).fetchall()
+    except Exception as exc:
+        conn.close()
+        print("[Integrations] Alert check skipped: %s" % type(exc).__name__)
+        return fired
+
+    month_start = datetime.utcnow().strftime("%Y-%m-01")
+    today = date.today()
+
+    for r in rows:
+        row = dict(r)
+        tid = row.get("tenant_id")
+        if tenant_filter is not None and (tid or 1) != tenant_filter:
+            continue
+        tool_id = row.get("tool_id")
+        t = reg.tool(tool_id) or {"name": tool_id}
+        owner = (row.get("owner") or "").strip()
+
+        # ── budget ──────────────────────────────────────────────────────────
+        budget = float(row.get("budget") or 0)
+        if row.get("alert_on") and budget > 0 and owner:
+            spend_row = conn.execute(
+                "SELECT COALESCE(SUM(cost),0) AS total FROM cost_data "
+                "WHERE cloud_provider=? AND date >= ? AND tenant_id IS ?",
+                (tool_id, month_start, tid),
+            ).fetchone()
+            actual = float((spend_row["total"] if spend_row else 0) or 0)
+            spend = actual or reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+            key = month_start
+            if spend >= budget and not _alert_already_sent(conn, tid, tool_id, "budget", key):
+                pct = round(spend / budget * 100, 1)
+                sent = _send_integration_email(
+                    tid, owner,
+                    "Budget alert: %s is at %.0f%% of its monthly budget" % (t["name"], pct),
+                    _integration_email_shell(
+                        "%s budget exceeded" % t["name"],
+                        [("Month to date", "$%.2f" % spend),
+                         ("Monthly budget", "$%.2f" % budget),
+                         ("Used", "%.1f%%" % pct),
+                         ("Plan", row.get("plan") or "—"),
+                         ("Seats", str(int(float(row.get("seats") or 0))))],
+                        "#b91c1c"))
+                conn.execute(
+                    "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (tid, tool_id, "budget", key, datetime.utcnow().isoformat()))
+                conn.commit()
+                fired.append({"tenant_id": tid, "tool": tool_id, "kind": "budget",
+                              "spend": spend, "budget": budget, "emailed": sent})
+
+        # ── renewal ─────────────────────────────────────────────────────────
+        renewal = (row.get("renewal") or "").strip()
+        if row.get("remind_on") and renewal and owner:
+            try:
+                due = datetime.strptime(renewal[:10], "%Y-%m-%d").date()
+            except ValueError:
+                due = None
+            if due:
+                days = (due - today).days
+                if 0 <= days <= INTEGRATION_RENEWAL_DAYS and \
+                        not _alert_already_sent(conn, tid, tool_id, "renewal", renewal[:10]):
+                    monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+                    sent = _send_integration_email(
+                        tid, owner,
+                        "%s renews in %d day%s" % (t["name"], days, "" if days == 1 else "s"),
+                        _integration_email_shell(
+                            "%s renewal coming up" % t["name"],
+                            [("Renews on", renewal[:10]),
+                             ("Days away", str(days)),
+                             ("Plan", row.get("plan") or "—"),
+                             ("Seats", str(int(float(row.get("seats") or 0)))),
+                             ("Billing cycle", (row.get("cycle") or "monthly").capitalize()),
+                             ("Monthly equivalent", "$%.2f" % monthly)],
+                            "#b45309"))
+                    conn.execute(
+                        "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
+                        "VALUES (?,?,?,?,?)",
+                        (tid, tool_id, "renewal", renewal[:10], datetime.utcnow().isoformat()))
+                    conn.commit()
+                    fired.append({"tenant_id": tid, "tool": tool_id, "kind": "renewal",
+                                  "days": days, "emailed": sent})
+
+    conn.close()
+    if fired:
+        print("[Integrations] %d alert(s) fired" % len(fired))
+    return fired

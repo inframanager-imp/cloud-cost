@@ -1,0 +1,272 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Integrations page.
+
+   Every class is prefixed `ig-`. style.css defines bare .btn/.card/.input/
+   .modal/.overlay/.field/.tag globally, so an unprefixed name would inherit
+   app styling at random. The same trap cost two rounds of contrast bugs on
+   the provider wizard; do not add unprefixed selectors here.
+
+   Colours come from the app's own tokens where one exists, so the page
+   follows the light/dark theme instead of hardcoding the mockup's greys.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+.ig {
+    /* These token names are the ones this app actually defines (tokens.css,
+       themes-trial.css, appearance.css): --text-primary / --text-secondary /
+       --bg-card / --bg / --border / --accent / --green / --red / --orange.
+       There is no --text or --text-muted; using those silently falls back to
+       a light palette on top of a dark theme. */
+    --ig-text:    var(--text-primary, #141821);
+    --ig-text-2:  var(--text-secondary, #5a6578);
+    --ig-text-3:  var(--text-secondary, #5a6578);
+    --ig-border:  var(--border, #cfd6df);
+    --ig-card:    var(--bg-card, #ffffff);
+    --ig-bg:      var(--bg, #e8ecf2);
+    --ig-accent:  var(--accent, #3451d1);
+
+    /* Theme accents range from navy to sky blue, so white-on-accent is not
+       safe for a filled control. Filled buttons use a fixed blue that clears
+       AA against white in every theme; --ig-accent is kept for borders,
+       links and focus rings, where it sits on the theme's own background. */
+    --ig-solid:   #1d4ed8;
+    --ig-solid-h: #1e40af;
+
+    --ig-ok:      var(--green, #0b7a45);
+    --ig-warn:    var(--orange, #b45309);
+    --ig-danger:  var(--red, #c53030);
+    --ig-radius:  12px;
+    color: var(--ig-text);
+}
+
+/* `display` on .ig-btn would otherwise beat the user-agent rule for [hidden].
+   Same bug the wizard had: state it explicitly. */
+.ig [hidden] { display: none !important; }
+
+/* Deliberately no `color:inherit` here -- `.ig button` (0,1,1) would outrank
+   every component class like .ig-btn-primary (0,1,0) and force the wrong
+   colour onto coloured buttons. Each control sets its own. */
+.ig button, .ig input, .ig select, .ig textarea { font: inherit; }
+
+.ig :focus-visible {
+    outline: 2px solid var(--ig-accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+/* ── header ──────────────────────────────────────────────────────────────── */
+.ig-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; flex-wrap:wrap; margin-bottom:22px; }
+.ig-head h2 { margin:0 0 6px; font-size:24px; font-weight:650; letter-spacing:-.02em; color:var(--ig-text); }
+.ig-head p { margin:0; font-size:14px; color:var(--ig-text-2); max-width:620px; }
+
+/* ── stat cards ──────────────────────────────────────────────────────────── */
+.ig-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:22px; }
+.ig-stat { background:var(--ig-card); border:1px solid var(--ig-border); border-radius:var(--ig-radius); padding:16px 18px; }
+.ig-stat .ig-stat-l { font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--ig-text-3); margin-bottom:8px; }
+.ig-stat .ig-stat-v { font-size:26px; font-weight:650; letter-spacing:-.02em; color:var(--ig-text); line-height:1.1; }
+.ig-stat .ig-stat-s { font-size:12px; color:var(--ig-text-3); margin-top:4px; }
+
+/* ── toolbar ─────────────────────────────────────────────────────────────── */
+.ig-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
+.ig-chips { display:flex; gap:7px; flex-wrap:wrap; }
+.ig-chip {
+    border:1px solid var(--ig-border); background:var(--ig-card); color:var(--ig-text-2);
+    border-radius:999px; padding:7px 13px; font-size:13px; font-weight:500; cursor:pointer;
+    display:inline-flex; align-items:center; gap:6px; transition:.14s;
+}
+.ig-chip:hover { border-color:var(--ig-accent); color:var(--ig-text); }
+.ig-chip[aria-pressed="true"] { background:var(--ig-solid); border-color:var(--ig-solid); color:#fff; }
+.ig-chip .ig-chip-n { font-size:11px; font-variant-numeric:tabular-nums; opacity:.75; }
+.ig-bar-right { margin-left:auto; display:flex; gap:10px; align-items:center; }
+.ig-search {
+    border:1px solid var(--ig-border); background:var(--ig-card); color:var(--ig-text);
+    border-radius:9px; padding:8px 12px; font-size:13px; min-width:220px;
+}
+.ig-search::placeholder { color:var(--ig-text-3); }
+.ig-select {
+    border:1px solid var(--ig-border); background:var(--ig-card); color:var(--ig-text);
+    border-radius:9px; padding:8px 11px; font-size:13px;
+}
+
+/* ── buttons ─────────────────────────────────────────────────────────────── */
+.ig-btn {
+    display:inline-flex; align-items:center; justify-content:center; gap:7px;
+    border-radius:9px; padding:8px 14px; font-size:13px; font-weight:550;
+    cursor:pointer; border:1px solid var(--ig-border); background:var(--ig-card);
+    color:var(--ig-text); transition:.14s; white-space:nowrap;
+}
+.ig-btn:hover:not(:disabled) { border-color:var(--ig-accent); }
+.ig-btn:disabled { opacity:.5; cursor:not-allowed; }
+.ig-btn-primary { background:var(--ig-solid); border-color:var(--ig-solid); color:#fff; }
+.ig-btn-primary:hover:not(:disabled) { background:var(--ig-solid-h); border-color:var(--ig-solid-h); }
+.ig-btn-danger { color:var(--ig-danger); border-color:var(--ig-danger); background:transparent; }
+.ig-btn-sm { padding:6px 11px; font-size:12.5px; }
+
+/* ── grid + cards ────────────────────────────────────────────────────────── */
+.ig-section-h {
+    display:flex; align-items:center; gap:12px; margin:26px 0 14px;
+    font-size:13px; font-weight:650; letter-spacing:.05em; text-transform:uppercase; color:var(--ig-text-3);
+}
+.ig-section-h::after { content:""; flex:1; height:1px; background:var(--ig-border); }
+.ig-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:16px; }
+
+.ig-card {
+    background:var(--ig-card); border:1px solid var(--ig-border); border-radius:var(--ig-radius);
+    padding:18px; display:flex; flex-direction:column; gap:12px; transition:.16s;
+}
+.ig-card:hover { border-color:var(--ig-accent); box-shadow:0 6px 22px rgba(15,23,42,.08); }
+
+.ig-card-top { display:flex; align-items:flex-start; gap:12px; }
+.ig-logo {
+    width:40px; height:40px; border-radius:9px; flex:none; display:flex; align-items:center;
+    justify-content:center; background:var(--ig-bg); border:1px solid var(--ig-border); overflow:hidden;
+}
+.ig-logo img { width:24px; height:24px; object-fit:contain; display:block; }
+.ig-logo.ig-logo-dark { background:#0f172a; border-color:#0f172a; }
+.ig-logo-mono { width:100%; height:100%; display:flex; align-items:center; justify-content:center;
+                color:#fff; font-weight:700; font-size:16px; }
+.ig-card-id { flex:1; min-width:0; }
+.ig-card-name { display:flex; align-items:center; gap:7px; font-size:15px; font-weight:620; color:var(--ig-text); }
+.ig-card-sub { font-size:12.5px; color:var(--ig-text-3); margin-top:2px; }
+.ig-new { font-size:10px; font-weight:700; letter-spacing:.06em; background:#dbeafe; color:#1a3fa8;
+          border-radius:4px; padding:2px 5px; }
+
+.ig-pill { font-size:11px; font-weight:600; border-radius:999px; padding:3px 9px; white-space:nowrap;
+           border:1px solid transparent; }
+.ig-pill-on  { background:transparent; color:var(--ig-ok); border-color:currentColor; }
+.ig-pill-off { background:transparent;       color:var(--ig-text-3); border-color:var(--ig-border); }
+
+.ig-card-desc { font-size:13px; line-height:1.55; color:var(--ig-text-2); margin:0; }
+
+.ig-tags { display:flex; gap:6px; flex-wrap:wrap; }
+.ig-tag { font-size:11px; font-weight:500; color:var(--ig-text-3); background:var(--ig-bg);
+          border:1px solid var(--ig-border); border-radius:5px; padding:3px 7px; }
+
+.ig-feats { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; }
+.ig-feats li { font-size:12.5px; color:var(--ig-text-2); display:flex; align-items:center; gap:7px; }
+.ig-feats li::before { content:"✓"; color:var(--ig-ok); font-weight:700; font-size:12px; }
+
+.ig-spend { display:flex; align-items:baseline; justify-content:space-between; gap:10px;
+            background:var(--ig-bg); border:1px solid var(--ig-border); border-radius:9px; padding:10px 12px; }
+.ig-spend-l { font-size:11.5px; color:var(--ig-text-3); }
+.ig-spend-v { font-size:16px; font-weight:650; color:var(--ig-text); font-variant-numeric:tabular-nums; }
+
+.ig-actions { display:flex; gap:8px; align-items:center; margin-top:auto; padding-top:4px; }
+.ig-actions .ig-btn { flex:1; }
+.ig-kebab { flex:none !important; width:34px; padding:8px 0 !important; }
+
+.ig-empty { text-align:center; padding:56px 20px; color:var(--ig-text-3); font-size:14px; }
+
+/* ── kebab menu ──────────────────────────────────────────────────────────── */
+.ig-menu {
+    position:fixed; z-index:3000; min-width:186px; padding:5px;
+    background:var(--ig-card); border:1px solid var(--ig-border); border-radius:9px;
+    box-shadow:0 10px 30px rgba(15,23,42,.18);
+}
+.ig-menu button {
+    display:flex; width:100%; align-items:center; gap:9px; padding:8px 11px; font-size:13px;
+    border:0; background:transparent; color:var(--ig-text); border-radius:6px; cursor:pointer; text-align:left;
+}
+.ig-menu button:hover:not(:disabled) { background:var(--ig-bg); }
+.ig-menu button:disabled { opacity:.45; cursor:not-allowed; }
+.ig-menu button.ig-menu-danger { color:var(--ig-danger); }
+
+/* ── drawer ──────────────────────────────────────────────────────────────── */
+.ig-scrim { position:fixed; inset:0; z-index:3100; background:rgba(15,23,42,.45); }
+.ig-drawer {
+    position:fixed; top:0; right:0; bottom:0; width:500px; max-width:100vw; z-index:3101;
+    background:var(--ig-card); border-left:1px solid var(--ig-border);
+    display:flex; flex-direction:column; box-shadow:-10px 0 40px rgba(15,23,42,.18);
+}
+.ig-dr-head { display:flex; align-items:flex-start; gap:12px; padding:18px 20px; border-bottom:1px solid var(--ig-border); }
+.ig-dr-head h3 { margin:0; font-size:17px; font-weight:620; color:var(--ig-text); }
+.ig-dr-head .ig-card-sub { margin-top:3px; }
+.ig-dr-x { margin-left:auto; border:0; background:transparent; color:var(--ig-text-3);
+           font-size:22px; line-height:1; cursor:pointer; padding:2px 6px; border-radius:6px; }
+.ig-dr-x:hover { background:var(--ig-bg); color:var(--ig-text); }
+.ig-dr-body { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:20px; }
+.ig-dr-foot { display:flex; gap:10px; align-items:center; padding:14px 20px; border-top:1px solid var(--ig-border); background:var(--ig-card); }
+.ig-dr-foot .ig-spacer { flex:1; }
+
+.ig-group { display:flex; flex-direction:column; gap:12px; }
+.ig-group-h { font-size:12px; font-weight:650; letter-spacing:.05em; text-transform:uppercase; color:var(--ig-text-3); }
+
+.ig-field { display:flex; flex-direction:column; gap:5px; }
+.ig-field label { font-size:12.5px; font-weight:550; color:var(--ig-text); }
+.ig-field input, .ig-field select {
+    border:1px solid var(--ig-border); background:var(--ig-bg); color:var(--ig-text);
+    border-radius:8px; padding:9px 11px; font-size:13px; width:100%;
+}
+.ig-field input::placeholder { color:var(--ig-text-3); }
+.ig-field .ig-hint { font-size:11.5px; color:var(--ig-text-3); }
+.ig-mono { font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+.ig-row2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.ig-secret { position:relative; display:flex; gap:8px; align-items:center; }
+.ig-secret input { flex:1; }
+.ig-saved {
+    display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ig-text-2);
+    background:var(--ig-bg); border:1px solid var(--ig-border); border-radius:8px; padding:9px 11px;
+}
+.ig-saved .ig-dots { font-family:ui-monospace, monospace; letter-spacing:.14em; color:var(--ig-text-3); }
+.ig-link { background:none; border:0; padding:0; color:var(--ig-accent); font-size:12.5px;
+           cursor:pointer; text-decoration:underline; }
+
+.ig-note { border-radius:9px; padding:11px 13px; font-size:12.5px; line-height:1.55; }
+.ig-note-warn { background:transparent; color:var(--ig-warn); border:1px solid currentColor; }
+.ig-note-info { background:var(--ig-bg); color:var(--ig-text-2); border:1px solid var(--ig-border); }
+
+.ig-est { display:flex; align-items:baseline; justify-content:space-between;
+          background:var(--ig-bg); border:1px solid var(--ig-border); border-radius:9px; padding:12px 14px; }
+.ig-est-l { font-size:12.5px; color:var(--ig-text-2); }
+.ig-est-v { font-size:20px; font-weight:650; color:var(--ig-text); font-variant-numeric:tabular-nums; }
+
+.ig-toggle { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ig-toggle label { font-size:13px; color:var(--ig-text); }
+.ig-toggle input { width:auto; }
+
+.ig-msg { font-size:12.5px; border-radius:8px; padding:9px 12px; line-height:1.5; }
+.ig-msg-ok  { background:transparent; color:var(--ig-ok); border:1px solid currentColor; }
+.ig-msg-err { background:transparent; color:var(--ig-danger); border:1px solid currentColor; }
+
+/* ── confirm dialog (replaces window.confirm) ────────────────────────────── */
+.ig-confirm {
+    position:fixed; z-index:3201; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:min(420px, calc(100vw - 32px)); background:var(--ig-card);
+    border:1px solid var(--ig-border); border-radius:var(--ig-radius);
+    box-shadow:0 20px 60px rgba(15,23,42,.3); padding:22px;
+}
+.ig-confirm h4 { margin:0 0 8px; font-size:16px; font-weight:620; color:var(--ig-text); }
+.ig-confirm p { margin:0 0 18px; font-size:13px; line-height:1.6; color:var(--ig-text-2); }
+.ig-confirm-actions { display:flex; gap:10px; justify-content:flex-end; }
+
+/* ── responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 1100px) { .ig-stats { grid-template-columns:repeat(2,1fr); } }
+@media (max-width: 860px) {
+    .ig-bar-right { margin-left:0; width:100%; }
+    .ig-search { flex:1; min-width:0; }
+    .ig-drawer { width:100vw; }
+    .ig-row2 { grid-template-columns:1fr; }
+}
+@media (max-width: 560px) { .ig-stats { grid-template-columns:1fr; } }
+
+/* Visually-hidden label text that screen readers still announce. */
+.ig-sr-only {
+    position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+    overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+
+/* tokens.css:71 applies `button:hover { background: var(--bg-hover) }` to every
+   button in the app, and --bg-hover is only redefined under
+   html[data-theme="dark"] -- never for the data-ui-theme palettes, which are
+   what this app actually ships. Under those themes the global rule drops a
+   near-white background behind near-white text. Every button here states its
+   own hover background so that rule cannot reach it. */
+.ig .ig-btn:hover:not(:disabled),
+.ig .ig-chip:hover { background: var(--ig-card); }
+.ig .ig-chip[aria-pressed="true"]:hover,
+.ig .ig-btn-primary:hover:not(:disabled) { background: var(--ig-solid-h); }
+.ig .ig-btn-danger:hover:not(:disabled) { background: transparent; }
+.ig .ig-dr-x:hover,
+.ig-menu button:hover:not(:disabled) { background: var(--ig-bg); }
+.ig-confirm .ig-btn:hover:not(:disabled) { background: var(--ig-card); }
+.ig-confirm .ig-btn-danger:hover:not(:disabled) { background: transparent; }
+.ig .ig-secret button:hover:not(:disabled) { background: var(--ig-card); }
