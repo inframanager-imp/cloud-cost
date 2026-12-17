@@ -5454,94 +5454,167 @@ _INTEGRATION_COLUMNS = (
 )
 
 
-def ensure_integrations_schema():
-    """Create tenant_integrations if absent and backfill it from the old
-    integration_settings columns. Safe to call on every boot and on both
-    engines; does nothing once the table exists and the backfill has run."""
-    conn = get_db()
+# A fixed key for the Postgres advisory lock that serialises this migration.
+_INTEGRATIONS_MIGRATION_LOCK = 8714203561
+
+# Postgres raises these when two backends create the same object at once.
+_DUPLICATE_OBJECT_CODES = ("42P07", "42710", "23505")
+
+
+def _is_duplicate_object(exc):
+    code = getattr(exc, "pgcode", None)
+    if code in _DUPLICATE_OBJECT_CODES:
+        return True
+    msg = str(exc).lower()
+    return "already exists" in msg or "duplicate key" in msg
+
+
+def _try_ddl(conn, sql):
+    """Run one DDL statement, tolerating a concurrent worker that just ran it.
+
+    On Postgres a failed statement aborts the surrounding transaction, so the
+    rollback is required before anything else can run on this connection.
+    """
+    try:
+        conn.execute(sql)
+        conn.commit()
+        return True
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if _is_duplicate_object(exc):
+            return False
+        raise
+
+
+def _table_present(conn, name):
     try:
         if DB_ENGINE == "postgres":
-            ddl = """
-                CREATE TABLE IF NOT EXISTS tenant_integrations (
-                    id SERIAL PRIMARY KEY,
-                    tenant_id INTEGER NOT NULL,
-                    tool_id TEXT NOT NULL,
-                    connected INTEGER DEFAULT 0,
-                    credentials_json TEXT DEFAULT '{}',
-                    plan TEXT DEFAULT '',
-                    seats REAL DEFAULT 0,
-                    cost REAL DEFAULT 0,
-                    cycle TEXT DEFAULT 'monthly',
-                    renewal TEXT DEFAULT '',
-                    owner TEXT DEFAULT '',
-                    budget REAL DEFAULT 0,
-                    alert_on INTEGER DEFAULT 0,
-                    remind_on INTEGER DEFAULT 1,
-                    last_synced_at TEXT,
-                    last_sync_error TEXT DEFAULT '',
-                    updated_at TEXT,
-                    CONSTRAINT tenant_integrations_unique UNIQUE (tenant_id, tool_id)
-                )
-            """
-        else:
-            ddl = """
-                CREATE TABLE IF NOT EXISTS tenant_integrations (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    tenant_id INTEGER NOT NULL,
-                    tool_id TEXT NOT NULL,
-                    connected INTEGER DEFAULT 0,
-                    credentials_json TEXT DEFAULT '{}',
-                    plan TEXT DEFAULT '',
-                    seats REAL DEFAULT 0,
-                    cost REAL DEFAULT 0,
-                    cycle TEXT DEFAULT 'monthly',
-                    renewal TEXT DEFAULT '',
-                    owner TEXT DEFAULT '',
-                    budget REAL DEFAULT 0,
-                    alert_on INTEGER DEFAULT 0,
-                    remind_on INTEGER DEFAULT 1,
-                    last_synced_at TEXT,
-                    last_sync_error TEXT DEFAULT '',
-                    updated_at TEXT,
-                    UNIQUE (tenant_id, tool_id)
-                )
-            """
-        conn.execute(ddl)
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tenant_integrations_tenant "
-            "ON tenant_integrations(tenant_id)"
-        )
+            row = conn.execute("SELECT to_regclass(%s)" % "'public." + name + "'").fetchone()
+            return bool(row and row[0])
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        return row is not None
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
 
-        # One row per alert already sent, so a 30-minute scheduler tick does not
-        # re-send the same budget breach or renewal reminder.
-        if DB_ENGINE == "postgres":
-            log_ddl = """
-                CREATE TABLE IF NOT EXISTS integration_alert_log (
-                    id SERIAL PRIMARY KEY,
-                    tenant_id INTEGER,
-                    tool_id TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    alert_key TEXT NOT NULL,
-                    sent_at TEXT
-                )
-            """
+
+def ensure_integrations_schema():
+    """Create tenant_integrations and integration_alert_log if absent, then
+    backfill from the old integration_settings columns.
+
+    init_db() returns early on Postgres, so this runs on both engines at
+    startup. Safe to call from every gunicorn worker at once.
+    """
+    conn = get_db()
+    try:
+        if _table_present(conn, "tenant_integrations") and \
+                _table_present(conn, "integration_alert_log"):
+            # Already migrated: issue no DDL at all, so repeat boots cannot race.
+            pass
         else:
-            log_ddl = """
-                CREATE TABLE IF NOT EXISTS integration_alert_log (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    tenant_id INTEGER,
-                    tool_id TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    alert_key TEXT NOT NULL,
-                    sent_at TEXT
-                )
-            """
-        conn.execute(log_ddl)
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_integration_alert_log_lookup "
-            "ON integration_alert_log(tenant_id, tool_id, kind, alert_key)"
-        )
-        conn.commit()
+            if DB_ENGINE == "postgres":
+                # Only one worker does the work; the others wait here and then
+                # find the tables already present.
+                try:
+                    conn.execute("SELECT pg_advisory_lock(%d)" % _INTEGRATIONS_MIGRATION_LOCK).fetchone()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+
+            try:
+                if DB_ENGINE == "postgres":
+                    table_ddl = """
+                        CREATE TABLE IF NOT EXISTS tenant_integrations (
+                            id SERIAL PRIMARY KEY,
+                            tenant_id INTEGER,
+                            tool_id TEXT NOT NULL,
+                            connected INTEGER DEFAULT 0,
+                            credentials_json TEXT DEFAULT '{}',
+                            plan TEXT DEFAULT '',
+                            seats REAL DEFAULT 0,
+                            cost REAL DEFAULT 0,
+                            cycle TEXT DEFAULT 'monthly',
+                            renewal TEXT DEFAULT '',
+                            owner TEXT DEFAULT '',
+                            budget REAL DEFAULT 0,
+                            alert_on INTEGER DEFAULT 0,
+                            remind_on INTEGER DEFAULT 1,
+                            last_synced_at TEXT,
+                            last_sync_error TEXT DEFAULT '',
+                            updated_at TEXT,
+                            CONSTRAINT tenant_integrations_unique UNIQUE (tenant_id, tool_id)
+                        )
+                    """
+                    log_ddl = """
+                        CREATE TABLE IF NOT EXISTS integration_alert_log (
+                            id SERIAL PRIMARY KEY,
+                            tenant_id INTEGER,
+                            tool_id TEXT NOT NULL,
+                            kind TEXT NOT NULL,
+                            alert_key TEXT NOT NULL,
+                            sent_at TEXT
+                        )
+                    """
+                else:
+                    table_ddl = """
+                        CREATE TABLE IF NOT EXISTS tenant_integrations (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            tenant_id INTEGER,
+                            tool_id TEXT NOT NULL,
+                            connected INTEGER DEFAULT 0,
+                            credentials_json TEXT DEFAULT '{}',
+                            plan TEXT DEFAULT '',
+                            seats REAL DEFAULT 0,
+                            cost REAL DEFAULT 0,
+                            cycle TEXT DEFAULT 'monthly',
+                            renewal TEXT DEFAULT '',
+                            owner TEXT DEFAULT '',
+                            budget REAL DEFAULT 0,
+                            alert_on INTEGER DEFAULT 0,
+                            remind_on INTEGER DEFAULT 1,
+                            last_synced_at TEXT,
+                            last_sync_error TEXT DEFAULT '',
+                            updated_at TEXT,
+                            UNIQUE (tenant_id, tool_id)
+                        )
+                    """
+                    log_ddl = """
+                        CREATE TABLE IF NOT EXISTS integration_alert_log (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            tenant_id INTEGER,
+                            tool_id TEXT NOT NULL,
+                            kind TEXT NOT NULL,
+                            alert_key TEXT NOT NULL,
+                            sent_at TEXT
+                        )
+                    """
+
+                _try_ddl(conn, table_ddl)
+                _try_ddl(conn, "CREATE INDEX IF NOT EXISTS idx_tenant_integrations_tenant "
+                               "ON tenant_integrations(tenant_id)")
+                _try_ddl(conn, log_ddl)
+                _try_ddl(conn, "CREATE INDEX IF NOT EXISTS idx_integration_alert_log_lookup "
+                               "ON integration_alert_log(tenant_id, tool_id, kind, alert_key)")
+            finally:
+                if DB_ENGINE == "postgres":
+                    try:
+                        conn.execute("SELECT pg_advisory_unlock(%d)" % _INTEGRATIONS_MIGRATION_LOCK).fetchone()
+                        conn.commit()
+                    except Exception:
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
     finally:
         conn.close()
 
@@ -5558,29 +5631,47 @@ def _backfill_tenant_integrations():
     user editing a tool after the migration is never overwritten on restart.
     Atlassian is deliberately NOT migrated -- its credentials live in
     cloud_providers and drive the live cost sync; moving them would break it.
+
+    Tolerant of a second worker doing the same thing at the same moment: each
+    insert is committed on its own and a unique violation is treated as "the
+    other worker got there first".
     """
     conn = get_db()
     try:
         rows = conn.execute("SELECT * FROM integration_settings").fetchall()
     except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         conn.close()
         return
 
-    existing = set()
-    for r in conn.execute("SELECT tenant_id, tool_id FROM tenant_integrations").fetchall():
-        existing.add((r["tenant_id"], r["tool_id"]))
+    try:
+        existing = set()
+        for r in conn.execute("SELECT tenant_id, tool_id FROM tenant_integrations").fetchall():
+            existing.add((r["tenant_id"], r["tool_id"]))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        return
+
+    if not rows:
+        conn.close()
+        return
 
     now = datetime.utcnow().isoformat()
     made = 0
-    for row in rows:
-        s = dict(row)
-        tid = s.get("tenant_id") or 1
 
-        def _put(tool_id, creds, connected, seats=0, cost=0.0):
-            nonlocal made
-            if (tid, tool_id) in existing:
-                return
-            creds = {k: v for k, v in (creds or {}).items() if v}
+    def _put(tid, tool_id, creds, connected, seats=0, cost=0.0):
+        nonlocal made
+        if (tid, tool_id) in existing:
+            return
+        creds = {k: v for k, v in (creds or {}).items() if v}
+        try:
             conn.execute(
                 "INSERT INTO tenant_integrations "
                 "(tenant_id, tool_id, connected, credentials_json, seats, cost, cycle, updated_at) "
@@ -5588,24 +5679,36 @@ def _backfill_tenant_integrations():
                 (tid, tool_id, 1 if connected else 0, json.dumps(creds),
                  seats or 0, cost or 0, "monthly", now),
             )
-            existing.add((tid, tool_id))
+            conn.commit()
             made += 1
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if not _is_duplicate_object(exc):
+                raise
+        existing.add((tid, tool_id))
 
-        _put("bitbucket",
+    for row in rows:
+        s = dict(row)
+        tid = s.get("tenant_id") or 1
+
+        _put(tid, "bitbucket",
              {"ws": s.get("bitbucket_workspace", ""), "token": s.get("bitbucket_token", "")},
              s.get("bitbucket_enabled"))
         # Flat monthly costs map to one "seat" priced at that amount, which keeps
         # the stored monthly total identical under seats x cost.
-        _put("cursor", {"token": s.get("cursor_api_key", "")}, s.get("cursor_enabled"),
+        _put(tid, "cursor", {"token": s.get("cursor_api_key", "")}, s.get("cursor_enabled"),
              seats=1 if (s.get("cursor_monthly_cost") or 0) else 0,
              cost=s.get("cursor_monthly_cost") or 0)
-        _put("openai",
+        _put(tid, "openai",
              {"org": s.get("openai_org_id", ""), "token": s.get("openai_api_key", "")},
              s.get("openai_enabled"))
-        _put("twilio", {"token": s.get("twilio_api_key", "")}, s.get("twilio_enabled"),
+        _put(tid, "twilio", {"token": s.get("twilio_api_key", "")}, s.get("twilio_enabled"),
              seats=1 if (s.get("twilio_monthly_cost") or 0) else 0,
              cost=s.get("twilio_monthly_cost") or 0)
-        _put("sendgrid", {"token": s.get("sendgrid_api_key", "")}, s.get("sendgrid_enabled"),
+        _put(tid, "sendgrid", {"token": s.get("sendgrid_api_key", "")}, s.get("sendgrid_enabled"),
              seats=1 if (s.get("sendgrid_monthly_cost") or 0) else 0,
              cost=s.get("sendgrid_monthly_cost") or 0)
 
@@ -5613,10 +5716,9 @@ def _backfill_tenant_integrations():
         cg_total = float(s.get("openai_chatgpt_monthly") or 0)
         if cg_total or cg_seats:
             per_seat = (cg_total / cg_seats) if cg_seats else cg_total
-            _put("chatgpt", {}, cg_total > 0,
+            _put(tid, "chatgpt", {}, cg_total > 0,
                  seats=cg_seats or (1 if cg_total else 0), cost=round(per_seat, 2))
 
-    conn.commit()
     conn.close()
     if made:
         print("[Integrations] Backfilled %d integration row(s) from integration_settings" % made)
