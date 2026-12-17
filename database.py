@@ -5671,6 +5671,7 @@ def _backfill_tenant_integrations():
         if (tid, tool_id) in existing:
             return
         creds = {k: v for k, v in (creds or {}).items() if v}
+        creds = _encrypt_secret_fields(tool_id, creds)
         try:
             conn.execute(
                 "INSERT INTO tenant_integrations "
@@ -5722,6 +5723,83 @@ def _backfill_tenant_integrations():
     conn.close()
     if made:
         print("[Integrations] Backfilled %d integration row(s) from integration_settings" % made)
+
+    _encrypt_stored_credentials()
+
+
+def _encrypt_secret_fields(tool_id, creds):
+    """Encrypt whichever of a tool's fields the registry marks secret."""
+    try:
+        import crypto_box
+        import integrations_registry as reg
+    except Exception:
+        return creds
+    if not crypto_box.available():
+        return creds
+    secret_ids = set(reg.secret_field_ids(tool_id))
+    return {k: (crypto_box.encrypt(v) if k in secret_ids else v)
+            for k, v in (creds or {}).items()}
+
+
+def _encrypt_stored_credentials():
+    """One-time sweep: encrypt any secret still held in the clear.
+
+    Idempotent -- encrypt() returns an already-encrypted value unchanged -- so
+    this is safe to run on every boot and converges after the first.
+    """
+    try:
+        import crypto_box
+        import integrations_registry as reg
+    except Exception:
+        return
+    if not crypto_box.available():
+        return
+
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, tool_id, credentials_json FROM tenant_integrations"
+        ).fetchall()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        return
+
+    changed = 0
+    for r in rows:
+        try:
+            creds = json.loads(r["credentials_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not creds:
+            continue
+        secret_ids = set(reg.secret_field_ids(r["tool_id"]))
+        updated = dict(creds)
+        dirty = False
+        for k in secret_ids:
+            v = updated.get(k)
+            if v and not crypto_box.is_encrypted(v):
+                updated[k] = crypto_box.encrypt(v)
+                dirty = True
+        if not dirty:
+            continue
+        try:
+            conn.execute("UPDATE tenant_integrations SET credentials_json=? WHERE id=?",
+                         (json.dumps(updated), r["id"]))
+            conn.commit()
+            changed += 1
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    conn.close()
+    if changed:
+        print("[Integrations] Encrypted stored credentials on %d row(s)" % changed)
 
 
 def get_tenant_integrations(tenant_id):
