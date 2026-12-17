@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=20260709b">
     <link rel="stylesheet" href="/static/css/themes-trial.css?v=20260507n">
     <link rel="stylesheet" href="/static/css/appearance.css?v=20260507n">
+    <link rel="stylesheet" href="/static/css/provider-wizard.css?v=20261217a">
     <script>
     (function () {
         var THEME_IDS = ['forest','ocean','ember','violet','rose','slate','aurora'];
@@ -2515,7 +2516,7 @@
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                     Sync all
                 </button>
-                <button class="cp-btn-primary" onclick="showProviderModal()">
+                <button class="cp-btn-primary" onclick="openProviderWizard()">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     Add provider
                 </button>
@@ -2979,6 +2980,163 @@
                 </div>
             </div>
         </div>
+
+        <!-- ─── Add Cloud Provider wizard (AWS / Azure / GCP) ───────────────
+             Three-step wizard. The legacy #providerModal above is still used
+             for Edit, and for the SaaS provider types (Atlassian, Bitbucket,
+             Cursor, OpenAI, ChatGPT) that this wizard does not cover. -->
+        <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+          <symbol id="cpw-i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+          <symbol id="cpw-i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+          <symbol id="cpw-i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.34 9.1 4.5 4.5 0 0 0 6.5 19h11z"/></symbol>
+          <symbol id="cpw-i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></symbol>
+          <symbol id="cpw-i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+          <symbol id="cpw-i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+          <symbol id="cpw-i-term" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5M12 19h8"/></symbol>
+          <symbol id="cpw-i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M17 6l3 3M15 8l2 2"/></symbol>
+          <symbol id="cpw-i-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></symbol>
+          <symbol id="cpw-i-hash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18"/></symbol>
+          <symbol id="cpw-i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+          <symbol id="cpw-i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+          <symbol id="cpw-i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></symbol>
+          <symbol id="cpw-i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+          <symbol id="cpw-i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+          <symbol id="cpw-i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
+        </svg>
+
+        <div class="cpw cpw-overlay" id="cpwOverlay" role="dialog" aria-modal="true" aria-labelledby="cpwTitle" hidden>
+          <div class="cpw-modal">
+            <aside class="cpw-rail">
+              <div class="cpw-brand">
+                <div class="cpw-mark"><svg width="18" height="18" aria-hidden="true"><use href="#cpw-i-cloud"/></svg></div>
+                <div><strong>Connect provider</strong><span>Takes about 2 minutes</span></div>
+              </div>
+              <ol class="cpw-stepper" id="cpwStepper">
+                <li class="cpw-active"><div class="cpw-num">1</div><div class="cpw-lbl"><strong>Choose provider</strong><span>AWS, Azure or GCP</span></div></li>
+                <li><div class="cpw-num">2</div><div class="cpw-lbl"><strong>Configure access</strong><span>Account and credentials</span></div></li>
+                <li><div class="cpw-num">3</div><div class="cpw-lbl"><strong>Verify &amp; save</strong><span>Test the connection</span></div></li>
+              </ol>
+              <div class="cpw-rail-foot">
+                <div class="cpw-row"><svg width="16" height="16" style="color:var(--cpw-success)" aria-hidden="true"><use href="#cpw-i-shield"/></svg>Read-only access</div>
+                We only request billing and inventory read permissions. Credentials are stored server-side and never returned to the browser.
+              </div>
+            </aside>
+
+            <form class="cpw-main" id="cpwForm" novalidate>
+              <header class="cpw-head">
+                <div>
+                  <div class="cpw-eyebrow" id="cpwEyebrow">Step 1 of 3</div>
+                  <h2 id="cpwTitle">Choose a cloud provider</h2>
+                  <p id="cpwSubtitle">Select the platform you want to connect for cost and usage tracking.</p>
+                </div>
+                <button type="button" class="cpw-icon-btn" data-cpw-close aria-label="Close"><svg width="18" height="18" aria-hidden="true"><use href="#cpw-i-x"/></svg></button>
+              </header>
+
+              <div class="cpw-body">
+                <!-- STEP 1 -->
+                <section class="cpw-step cpw-active" data-cpw-step="1">
+                  <div class="cpw-providers" id="cpwProviders" role="radiogroup" aria-label="Cloud provider"></div>
+                  <div class="cpw-info-strip">
+                    <svg width="18" height="18" aria-hidden="true"><use href="#cpw-i-info"/></svg>
+                    <div>Connecting several accounts under one organization? Connect the <b>management / billing account</b> once &mdash; linked accounts are discovered automatically after saving.</div>
+                  </div>
+                </section>
+
+                <!-- STEP 2 -->
+                <section class="cpw-step" data-cpw-step="2">
+                  <div class="cpw-card">
+                    <div class="cpw-card-head"><div><h3>Account details</h3><p>How this account appears across dashboards.</p></div></div>
+                    <div class="cpw-card-body cpw-grid-2">
+                      <div class="cpw-field" data-cpw-f="cpwDisplayName">
+                        <label for="cpwDisplayName"><span>Display name<span class="cpw-req">*</span></span></label>
+                        <div class="cpw-control"><svg class="cpw-lead" width="16" height="16" aria-hidden="true"><use href="#cpw-i-tag"/></svg>
+                          <input class="cpw-input" id="cpwDisplayName" placeholder="e.g. Production Azure" autocomplete="off">
+                          <svg class="cpw-state" width="16" height="16" aria-hidden="true"><use href="#cpw-i-check"/></svg></div>
+                        <span class="cpw-hint">Visible in reports and alerts.</span>
+                        <span class="cpw-error"><svg width="13" height="13" aria-hidden="true"><use href="#cpw-i-alert"/></svg>Display name is required.</span>
+                      </div>
+                      <div class="cpw-field" data-cpw-f="cpwAccountId">
+                        <label for="cpwAccountId"><span id="cpwAccountIdLabel">Subscription ID</span></label>
+                        <div class="cpw-control"><svg class="cpw-lead" width="16" height="16" aria-hidden="true"><use href="#cpw-i-hash"/></svg>
+                          <input class="cpw-input cpw-mono" id="cpwAccountId" autocomplete="off">
+                          <svg class="cpw-state" width="16" height="16" aria-hidden="true"><use href="#cpw-i-check"/></svg></div>
+                        <span class="cpw-hint" id="cpwAccountIdHint"></span>
+                        <span class="cpw-error"><svg width="13" height="13" aria-hidden="true"><use href="#cpw-i-alert"/></svg><span id="cpwAccountIdErr"></span></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="cpw-card">
+                    <div class="cpw-card-head">
+                      <div><h3>Authentication</h3><p>Choose how we access this account.</p></div>
+                      <div class="cpw-seg" role="tablist" aria-label="Authentication method">
+                        <button type="button" class="cpw-active" data-cpw-mode="auto" role="tab" aria-selected="true"><svg width="14" height="14" aria-hidden="true"><use href="#cpw-i-term"/></svg>CLI script <span class="cpw-badge">RECOMMENDED</span></button>
+                        <button type="button" data-cpw-mode="manual" role="tab" aria-selected="false"><svg width="14" height="14" aria-hidden="true"><use href="#cpw-i-key"/></svg>Manual</button>
+                      </div>
+                    </div>
+                    <div class="cpw-card-body">
+                      <div id="cpwModeAuto">
+                        <ul class="cpw-mini-steps" id="cpwAutoSteps"></ul>
+                        <div class="cpw-term">
+                          <div class="cpw-term-bar">
+                            <div class="cpw-dots"><i></i><i></i><i></i></div>
+                            <span id="cpwTermTitle">bash</span>
+                            <button type="button" class="cpw-term-copy" id="cpwCopyCmd"><svg width="13" height="13" aria-hidden="true"><use href="#cpw-i-copy"/></svg>Copy</button>
+                          </div>
+                          <pre id="cpwCmd" aria-live="polite"></pre>
+                        </div>
+                        <div class="cpw-term-status">
+                          <span class="cpw-live"><span class="cpw-pulse"></span><span id="cpwPollStatus">Listening for script&hellip;</span></span>
+                          <span>Token expires in <span class="cpw-timer" id="cpwCountdown">30:00</span> &middot; <a href="#" id="cpwRegen">Regenerate</a></span>
+                        </div>
+                      </div>
+                      <div id="cpwModeManual" hidden></div>
+                    </div>
+                  </div>
+
+                  <div class="cpw-card" style="margin-bottom:0">
+                    <div class="cpw-card-head"><div><h3>Permissions requested</h3><p>Granted on the account above. Nothing can be modified.</p></div><span class="cpw-ro"><svg width="12" height="12" aria-hidden="true"><use href="#cpw-i-lock"/></svg>Read-only</span></div>
+                    <div class="cpw-card-body" style="padding-top:6px;padding-bottom:6px"><table class="cpw-perm-table" id="cpwPerms"></table></div>
+                  </div>
+                </section>
+
+                <!-- STEP 3 -->
+                <section class="cpw-step" data-cpw-step="3">
+                  <div class="cpw-verify">
+                    <div class="cpw-card cpw-summary" style="margin:0">
+                      <div class="cpw-card-head"><h3>Summary</h3><a href="#" id="cpwEditBack" style="font-size:12.5px;font-weight:550">Edit</a></div>
+                      <div class="cpw-card-body"><dl id="cpwSummary"></dl></div>
+                    </div>
+                    <div class="cpw-card" style="margin:0">
+                      <div class="cpw-card-head"><h3>Connection checks</h3><button type="button" class="cpw-btn cpw-btn-sm" id="cpwRerun"><svg width="13" height="13" aria-hidden="true"><use href="#cpw-i-refresh"/></svg>Re-run</button></div>
+                      <div class="cpw-card-body" style="padding:10px"><ul class="cpw-checks" id="cpwChecks" aria-live="polite"></ul></div>
+                    </div>
+                  </div>
+                  <div class="cpw-result" id="cpwResult">
+                    <h4><svg width="18" height="18" aria-hidden="true"><use href="#cpw-i-shield"/></svg>Connection verified</h4>
+                    <p>Everything looks good. Save to start the first billing sync.</p>
+                    <div class="cpw-stats">
+                      <div class="cpw-stat"><span>Accounts found</span><strong id="cpwSAcc">&mdash;</strong></div>
+                      <div class="cpw-stat"><span>Month-to-date</span><strong id="cpwSMtd">&mdash;</strong></div>
+                      <div class="cpw-stat"><span>Data available from</span><strong id="cpwSFrom">&mdash;</strong></div>
+                    </div>
+                  </div>
+                  <div class="cpw-fail-note" id="cpwFailNote"></div>
+                </section>
+              </div>
+
+              <footer class="cpw-foot">
+                <div class="cpw-foot-note"><svg width="14" height="14" aria-hidden="true"><use href="#cpw-i-lock"/></svg>Credentials are encrypted in transit and never shown again</div>
+                <div class="cpw-right">
+                  <button type="button" class="cpw-btn cpw-btn-ghost" id="cpwBackBtn" hidden><svg width="15" height="15" aria-hidden="true"><use href="#cpw-i-back"/></svg>Back</button>
+                  <button type="button" class="cpw-btn cpw-btn-ghost" data-cpw-close>Cancel</button>
+                  <button type="submit" class="cpw-btn cpw-btn-primary" id="cpwNextBtn">Continue<svg width="15" height="15" aria-hidden="true"><use href="#cpw-i-arrow"/></svg></button>
+                </div>
+              </footer>
+            </form>
+          </div>
+        </div>
+        <div class="cpw cpw-toast" id="cpwToast" role="status" aria-live="polite"><svg width="15" height="15" style="color:#34d399" aria-hidden="true"><use href="#cpw-i-check"/></svg><span></span></div>
 
         <!-- Atlassian Users Modal -->
         <div id="atlassianUsersModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1001;align-items:center;justify-content:center" onclick="if(event.target===this)this.style.display='none'">
@@ -5010,6 +5168,683 @@ async function curStartImport() {
         btn.disabled = false;
     }
 }
+
+
+// ─── Add Cloud Provider wizard (AWS / Azure / GCP) ───────────────────────────
+// Three-step wizard. Setup tokens come from the server (never generated here),
+// Step-3 checks hit /api/cloud-providers/validate, and nothing in this file
+// logs a credential. The legacy #providerModal still handles Edit and the SaaS
+// provider types (Atlassian, Bitbucket, Cursor, OpenAI, ChatGPT).
+
+const CPW_GUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+const CPW_PROVIDERS = {
+    aws: {
+        logo: '/static/img/aws-logo.svg',
+        name: 'Amazon Web Services', short: 'AWS', desc: 'Cost Explorer & CUR',
+        feats: ['Cross-account IAM role', 'CUR resource-level costs', 'Organization discovery'],
+        ex: 'Production AWS',
+        idLabel: 'Account ID', idPh: '123456789012',
+        idHint: '12-digit account ID — top-right menu in the console.',
+        idErr: 'Must be exactly 12 digits.', idRe: /^\d{12}$/,
+        cli: 'aws',
+        steps: ["Sign in to the payer / management account with <code class='cpw-k'>aws sso login</code>",
+                'Run the script — it deploys a read-only IAM role via CloudFormation',
+                'This window updates automatically when the role is detected'],
+        manual: [
+            { id: 'cpwAwsRoleArn', key: 'role_arn', label: 'IAM role ARN',
+              ph: 'arn:aws:iam::123456789012:role/FinOpsReadOnly',
+              re: /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/, err: 'Enter a valid IAM role ARN.', icon: 'cpw-i-key',
+              hint: 'Either a role ARN, or an access key pair below.' },
+            { id: 'cpwAwsKeyId', key: 'access_key_id', label: 'Access key ID', half: 1,
+              ph: 'AKIA…', icon: 'cpw-i-key' },
+            { id: 'cpwAwsSecret', key: 'secret_access_key', label: 'Secret access key', half: 1,
+              ph: 'Secret (stored server-side)', secret: 1, icon: 'cpw-i-lock' },
+            { id: 'cpwAwsRegion', key: 'region', label: 'Region', half: 1, ph: 'us-east-1',
+              value: 'us-east-1', icon: 'cpw-i-tag' },
+            { id: 'cpwAwsCurBucket', key: '_cur_bucket', label: 'CUR S3 bucket', half: 1,
+              ph: 'my-cur-bucket', icon: 'cpw-i-tag',
+              hint: 'Optional — unlocks resource-level costs.' },
+            { id: 'cpwAwsCurReport', key: '_cur_report_name', label: 'CUR report name',
+              ph: 'finops-daily', icon: 'cpw-i-tag', hint: 'Optional — the report name configured in Billing.' }
+        ],
+        perms: [['ce:GetCostAndUsage', 'Cost and usage data'],
+                ['ce:GetCostForecast', 'Forecasts'],
+                ['cur:DescribeReportDefinitions', 'CUR configuration'],
+                ['organizations:ListAccounts', 'Linked account discovery']]
+    },
+    azure: {
+        logo: '/static/img/azure-logo.svg',
+        name: 'Microsoft Azure', short: 'Azure', desc: 'Cost Management API',
+        feats: ['Service principal auth', 'Subscription & RG breakdown', 'Management group support'],
+        ex: 'Production Azure',
+        idLabel: 'Subscription ID', idPh: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+        idHint: 'Azure Portal → Subscriptions.',
+        idErr: 'Enter a valid subscription GUID.', idRe: CPW_GUID,
+        cli: 'az',
+        steps: ["Sign in with <code class='cpw-k'>az login</code> and select the target subscription",
+                'Run the script — it creates an app registration with read-only roles',
+                'This window updates automatically when credentials are received'],
+        manual: [
+            { id: 'cpwAzTenant', key: 'tenant_id', label: 'Directory (tenant) ID', req: 1, half: 1,
+              ph: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', re: CPW_GUID, err: 'Enter a valid GUID.', icon: 'cpw-i-hash' },
+            { id: 'cpwAzClient', key: 'client_id', label: 'Application (client) ID', req: 1, half: 1,
+              ph: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', re: CPW_GUID, err: 'Enter a valid GUID.', icon: 'cpw-i-hash' },
+            { id: 'cpwAzSecret', key: 'client_secret', label: 'Client secret value', req: 1, secret: 1,
+              ph: 'Paste the secret value (not the secret ID)', err: 'Client secret is required.',
+              icon: 'cpw-i-lock', hint: 'Certificates & secrets → Value column.' }
+        ],
+        perms: [['Cost Management Reader', 'Cost and usage data'],
+                ['Reader', 'Resources and resource groups']]
+    },
+    gcp: {
+        logo: '/static/img/gcp-logo.svg',
+        name: 'Google Cloud', short: 'GCP', desc: 'BigQuery billing export',
+        feats: ['Service account key', 'Detailed billing export', 'Project & label breakdown'],
+        ex: 'Production GCP',
+        idLabel: 'Billing account ID', idPh: '012345-6789AB-CDEF01',
+        idHint: 'Billing → Account management.',
+        idErr: 'Format: XXXXXX-XXXXXX-XXXXXX.', idRe: /^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$/i,
+        cli: 'gcloud',
+        steps: ["Sign in with <code class='cpw-k'>gcloud auth login</code> and set the billing export project",
+                'Run the script — it creates a service account with BigQuery read access',
+                'This window updates automatically when the key is received'],
+        manual: [
+            { id: 'cpwGcpProject', key: 'project_id', label: 'Project ID', req: 1, half: 1,
+              ph: 'my-billing-project', err: 'Project ID is required.', icon: 'cpw-i-tag' },
+            { id: 'cpwGcpDataset', key: 'dataset', label: 'BigQuery dataset', req: 1, half: 1,
+              ph: 'billing_export', err: 'Dataset is required.', icon: 'cpw-i-hash' },
+            { id: 'cpwGcpTable', key: 'table', label: 'BigQuery table', req: 1,
+              ph: 'gcp_billing_export_resource_v1_XXXXXX_XXXXXX_XXXXXX',
+              err: 'Table is required.', icon: 'cpw-i-hash',
+              hint: 'The billing export table inside that dataset.' },
+            { id: 'cpwGcpKey', key: 'service_account_json', label: 'Service account key', file: 1, req: 1,
+              err: 'Upload the JSON key file.' }
+        ],
+        perms: [['roles/bigquery.dataViewer', 'Billing export tables'],
+                ['roles/bigquery.jobUser', 'Run billing queries'],
+                ['roles/billing.viewer', 'Billing account metadata']]
+    }
+};
+
+let _cpwProvider = 'azure';
+let _cpwStep = 1;
+let _cpwMode = 'auto';
+let _cpwToken = null;
+let _cpwExpiresAt = 0;
+let _cpwCountdownTimer = null;
+let _cpwPollTimer = null;
+let _cpwVerified = false;
+let _cpwSavedId = null;       // set when the CLI script already created the row
+let _cpwStats = null;
+let _cpwLastFocus = null;
+let _cpwGcpKeyJson = null;
+
+const _cpwQ = (s) => document.querySelector(s);
+const _cpwQA = (s) => Array.from(document.querySelectorAll(s));
+const _cpwIcon = (id, s) => '<svg width="' + (s || 16) + '" height="' + (s || 16) + '" aria-hidden="true"><use href="#' + id + '"/></svg>';
+const _cpwEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ─── Open / close ────────────────────────────────────────────────────────────
+function openProviderWizard() {
+    _cpwLastFocus = document.activeElement;
+    _cpwSavedId = null;
+    _cpwGcpKeyJson = null;
+    _cpwVerified = false;
+    _cpwQ('#cpwOverlay').hidden = false;
+    _cpwRenderProviderCards();
+    _cpwRenderProvider();
+    _cpwGo(1);
+}
+
+function closeProviderWizard() {
+    _cpwStopPolling();
+    clearInterval(_cpwCountdownTimer);
+    _cpwCountdownTimer = null;
+    _cpwQ('#cpwOverlay').hidden = true;
+    if (_cpwLastFocus && _cpwLastFocus.focus) _cpwLastFocus.focus();
+}
+
+// ─── Step 1 ──────────────────────────────────────────────────────────────────
+function _cpwRenderProviderCards() {
+    _cpwQ('#cpwProviders').innerHTML = Object.keys(CPW_PROVIDERS).map(k => {
+        const p = CPW_PROVIDERS[k];
+        const on = k === _cpwProvider;
+        return '<label class="cpw-pcard' + (on ? ' cpw-active' : '') + '" data-cpw-p="' + k + '">' +
+            '<input type="radio" name="cpwProvider" value="' + k + '"' + (on ? ' checked' : '') + '>' +
+            '<span class="cpw-check">' + _cpwIcon('cpw-i-check', 11) + '</span>' +
+            '<div class="cpw-tile cpw-logo"><img src="' + p.logo + '" alt="' + _cpwEsc(p.name) + '"></div>' +
+            '<div><h4>' + _cpwEsc(p.name) + '</h4><p>' + _cpwEsc(p.desc) + '</p></div>' +
+            '<ul>' + p.feats.map(f => '<li>' + _cpwIcon('cpw-i-check', 13) + _cpwEsc(f) + '</li>').join('') + '</ul>' +
+            '</label>';
+    }).join('');
+
+    _cpwQA('#cpwProviders .cpw-pcard').forEach(card => {
+        const pick = () => {
+            if (_cpwProvider === card.dataset.cpwP) return;
+            _cpwProvider = card.dataset.cpwP;
+            _cpwQA('#cpwProviders .cpw-pcard').forEach(x => x.classList.toggle('cpw-active', x === card));
+            const r = card.querySelector('input');
+            if (r) r.checked = true;
+            _cpwRenderProvider();
+        };
+        card.addEventListener('click', pick);
+        const radio = card.querySelector('input');
+        if (radio) radio.addEventListener('change', pick);
+    });
+}
+
+// ─── Step 2 ──────────────────────────────────────────────────────────────────
+function _cpwFieldHTML(f) {
+    const req = f.req ? '<span class="cpw-req">*</span>' : '';
+    let ctrl;
+    if (f.file) {
+        ctrl = '<label class="cpw-drop" id="cpwDrop-' + f.id + '">' + _cpwIcon('cpw-i-upload', 22) +
+            '<strong>Drop JSON key here, or click to browse</strong>' +
+            '<span>.json · max 50 KB</span>' +
+            '<input type="file" id="' + f.id + '" accept=".json,application/json"></label>';
+    } else {
+        ctrl = '<div class="cpw-control">' +
+            (f.icon ? '<svg class="cpw-lead" width="16" height="16" aria-hidden="true"><use href="#' + f.icon + '"/></svg>' : '') +
+            '<input class="cpw-input cpw-mono" id="' + f.id + '" type="' + (f.secret ? 'password' : 'text') +
+            '" placeholder="' + _cpwEsc(f.ph || '') + '" value="' + _cpwEsc(f.value || '') + '" autocomplete="off">' +
+            (f.secret
+                ? '<button type="button" class="cpw-reveal" data-cpw-reveal="' + f.id + '">Show</button>'
+                : '<svg class="cpw-state" width="16" height="16" aria-hidden="true"><use href="#cpw-i-check"/></svg>') +
+            '</div>';
+    }
+    return '<div class="cpw-field" data-cpw-f="' + f.id + '">' +
+        '<label for="' + f.id + '"><span>' + _cpwEsc(f.label) + req + '</span></label>' + ctrl +
+        (f.hint ? '<span class="cpw-hint">' + _cpwEsc(f.hint) + '</span>' : '') +
+        (f.err ? '<span class="cpw-error">' + _cpwIcon('cpw-i-alert', 13) + _cpwEsc(f.err) + '</span>' : '') +
+        '</div>';
+}
+
+function _cpwRenderProvider() {
+    const p = CPW_PROVIDERS[_cpwProvider];
+    _cpwQ('#cpwDisplayName').placeholder = 'e.g. ' + p.ex;
+    _cpwQ('#cpwAccountIdLabel').innerHTML = _cpwEsc(p.idLabel) + '<span class="cpw-req">*</span>';
+    _cpwQ('#cpwAccountId').placeholder = p.idPh;
+    _cpwQ('#cpwAccountId').value = '';
+    _cpwQ('#cpwAccountIdHint').textContent = p.idHint;
+    _cpwQ('#cpwAccountIdErr').textContent = p.idErr;
+    _cpwQ('#cpwAutoSteps').innerHTML = p.steps.map((s, i) => '<li><b>' + (i + 1) + '</b><span>' + s + '</span></li>').join('');
+
+    const half = p.manual.filter(f => f.half), full = p.manual.filter(f => !f.half);
+    _cpwQ('#cpwModeManual').innerHTML =
+        (half.length ? '<div class="cpw-grid-2" style="margin-bottom:16px">' + half.map(_cpwFieldHTML).join('') + '</div>' : '') +
+        full.map(_cpwFieldHTML).join('');
+
+    _cpwQ('#cpwPerms').innerHTML = p.perms.map(r =>
+        '<tr><td><span class="cpw-pill">' + _cpwEsc(r[0]) + '</span></td><td>' + _cpwEsc(r[1]) + '</td></tr>').join('');
+
+    _cpwQA('#cpwOverlay .cpw-field').forEach(f => f.classList.remove('cpw-has-error', 'cpw-valid'));
+    _cpwGcpKeyJson = null;
+    _cpwBindFileDrop();
+    _cpwStartToken();
+}
+
+function _cpwBindFileDrop() {
+    const input = _cpwQ('#cpwModeManual input[type=file]');
+    if (!input) return;
+    const drop = input.closest('.cpw-drop');
+    const accept = (file) => {
+        if (!file) return;
+        if (file.size > 50 * 1024) { _cpwToast('That key file is larger than 50 KB'); return; }
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                _cpwGcpKeyJson = JSON.parse(reader.result);
+            } catch (e) {
+                _cpwGcpKeyJson = null;
+                drop.classList.remove('cpw-filled');
+                drop.querySelector('strong').textContent = 'That file is not valid JSON';
+                return;
+            }
+            drop.classList.add('cpw-filled');
+            drop.querySelector('strong').textContent = file.name;
+            drop.querySelector('span').textContent = (file.size / 1024).toFixed(1) + ' KB · ready';
+            _cpwSetState(input.id, true);
+        };
+        reader.readAsText(file);
+    };
+    input.addEventListener('change', () => accept(input.files[0]));
+    ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('cpw-over'); }));
+    ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('cpw-over')));
+    drop.addEventListener('drop', e => { e.preventDefault(); accept(e.dataTransfer.files[0]); });
+}
+
+// ─── Setup token (issued by the server, never generated here) ────────────────
+function _cpwHighlight(cmd) {
+    return _cpwEsc(cmd).split(/(\s+)/).map(tok => {
+        if (!tok.trim()) return tok;
+        if (/^(curl|bash|sh)$/.test(tok)) return '<span class="cpw-t-c">' + tok + '</span>';
+        if (/^-/.test(tok)) return '<span class="cpw-t-f">' + tok + '</span>';
+        if (/^https?:/.test(tok)) return '<span class="cpw-t-s">' + tok + '</span>';
+        if (CPW_GUID.test(tok)) return '<span class="cpw-t-k">' + tok + '</span>';
+        return tok;
+    }).join('');
+}
+
+async function _cpwStartToken() {
+    const p = CPW_PROVIDERS[_cpwProvider];
+    _cpwStopPolling();
+    _cpwQ('#cpwTermTitle').textContent = 'bash — ' + p.cli;
+    _cpwQ('#cpwCmd').innerHTML = '<span class="cpw-t-p">$ </span>requesting a setup token…';
+    try {
+        const r = await fetch('/api/' + _cpwProvider + '/setup-token');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        if (!data.token || !data.command) throw new Error('No token returned');
+        _cpwToken = data.token;
+        _cpwExpiresAt = Date.now() + (data.expires_minutes || 30) * 60000;
+        _cpwQ('#cpwCmd').innerHTML = '<span class="cpw-t-p">$ </span>' + _cpwHighlight(data.command);
+        _cpwStartCountdown();
+        if (_cpwStep === 2 && _cpwMode === 'auto') _cpwStartPolling();
+    } catch (e) {
+        _cpwToken = null;
+        _cpwQ('#cpwCmd').innerHTML = '<span class="cpw-t-p">$ </span>' +
+            '<span class="cpw-t-k">Could not get a setup token — use Manual below, or Regenerate.</span>';
+        _cpwQ('#cpwPollStatus').textContent = 'Not listening';
+    }
+}
+
+function _cpwStartCountdown() {
+    clearInterval(_cpwCountdownTimer);
+    const tick = () => {
+        const s = Math.max(0, Math.round((_cpwExpiresAt - Date.now()) / 1000));
+        const el = _cpwQ('#cpwCountdown');
+        if (!el) return;
+        el.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+        el.classList.toggle('cpw-low', s < 300);
+        if (!s) {
+            clearInterval(_cpwCountdownTimer);
+            _cpwStopPolling();
+            _cpwQ('#cpwPollStatus').textContent = 'Token expired — regenerate';
+        }
+    };
+    tick();
+    _cpwCountdownTimer = setInterval(tick, 1000);
+}
+
+function _cpwStartPolling() {
+    _cpwStopPolling();
+    if (!_cpwToken) return;
+    _cpwQ('#cpwPollStatus').textContent = 'Listening for script…';
+    _cpwPollTimer = setInterval(async () => {
+        if (!_cpwToken) return;
+        try {
+            const r = await fetch('/api/' + _cpwProvider + '/setup-status?token=' + encodeURIComponent(_cpwToken));
+            const d = await r.json();
+            if (d.status === 'connected') {
+                _cpwStopPolling();
+                _cpwQ('#cpwPollStatus').textContent = 'Connected';
+                await _cpwOnScriptConnected(d.provider_id || '');
+            } else if (d.status === 'failed') {
+                _cpwStopPolling();
+                _cpwQ('#cpwPollStatus').textContent = 'The script reported a failure';
+            } else if (d.status === 'expired' || d.status === 'invalid') {
+                _cpwStopPolling();
+                _cpwQ('#cpwPollStatus').textContent = 'Token expired — regenerate';
+            }
+        } catch (e) { /* transient network error — keep polling */ }
+    }, 3000);
+}
+
+function _cpwStopPolling() {
+    if (_cpwPollTimer) clearInterval(_cpwPollTimer);
+    _cpwPollTimer = null;
+}
+
+async function _cpwOnScriptConnected(providerId) {
+    // The setup script has already created the provider row server-side.
+    if (providerId) _cpwQ('#cpwAccountId').value = providerId;
+    try {
+        const rows = await fetch('/api/cloud-providers').then(r => r.json());
+        const match = (Array.isArray(rows) ? rows : []).find(
+            x => x.provider_type === _cpwProvider && String(x.provider_id) === String(providerId));
+        if (match) {
+            _cpwSavedId = match.id;
+            if (!_cpwQ('#cpwDisplayName').value.trim()) _cpwQ('#cpwDisplayName').value = match.name || '';
+        }
+    } catch (e) { /* fall through — the checks can still run on the id above */ }
+    _cpwToast('Script connected — running checks');
+    _cpwGo(3);
+}
+
+// ─── Inline validation ───────────────────────────────────────────────────────
+function _cpwSetState(id, ok) {
+    const f = document.querySelector('[data-cpw-f="' + id + '"]');
+    if (!f) return;
+    f.classList.toggle('cpw-has-error', !ok);
+    f.classList.toggle('cpw-valid', !!ok);
+}
+
+function _cpwValidateStep2() {
+    const p = CPW_PROVIDERS[_cpwProvider];
+    let ok = true;
+    const mark = (id, good) => { _cpwSetState(id, good); if (!good) ok = false; };
+
+    mark('cpwDisplayName', _cpwQ('#cpwDisplayName').value.trim() !== '');
+    mark('cpwAccountId', p.idRe.test(_cpwQ('#cpwAccountId').value.trim()));
+
+    if (_cpwMode === 'manual') {
+        p.manual.forEach(f => {
+            const el = _cpwQ('#' + f.id);
+            if (!el) return;
+            if (f.file) { mark(f.id, !!_cpwGcpKeyJson); return; }
+            const v = el.value.trim();
+            if (f.req && !v) { mark(f.id, false); return; }
+            if (v && f.re && !f.re.test(v)) { mark(f.id, false); return; }
+            if (v) mark(f.id, true);
+        });
+        // AWS accepts either a role ARN or an access key pair — require one.
+        if (_cpwProvider === 'aws') {
+            const arn = _cpwQ('#cpwAwsRoleArn').value.trim();
+            const key = _cpwQ('#cpwAwsKeyId').value.trim();
+            const sec = _cpwQ('#cpwAwsSecret').value.trim();
+            if (!arn && !(key && sec)) {
+                mark('cpwAwsRoleArn', false);
+                ok = false;
+            }
+        }
+    }
+    if (!ok) {
+        const first = document.querySelector('#cpwOverlay .cpw-has-error input');
+        if (first) first.focus();
+    }
+    return ok;
+}
+
+function _cpwCollectCredentials() {
+    const p = CPW_PROVIDERS[_cpwProvider];
+    const creds = {};
+    const extra = {};
+    p.manual.forEach(f => {
+        if (f.file) { if (_cpwGcpKeyJson) creds[f.key] = _cpwGcpKeyJson; return; }
+        const el = _cpwQ('#' + f.id);
+        if (!el) return;
+        const v = el.value.trim();
+        if (!v) return;
+        if (f.key.charAt(0) === '_') extra[f.key.slice(1)] = v; else creds[f.key] = v;
+    });
+    if (_cpwProvider === 'gcp') creds.mode = 'bigquery';
+    if (_cpwProvider === 'aws' && !creds.region) creds.region = 'us-east-1';
+    return { credentials: creds, extra: extra };
+}
+
+// ─── Step 3: real connection checks ──────────────────────────────────────────
+const CPW_CHECK_LABELS = ['Authenticating credentials', 'Verifying permissions',
+                          'Discovering accounts', 'Fetching sample cost data'];
+
+function _cpwRenderSummary() {
+    const p = CPW_PROVIDERS[_cpwProvider];
+    const rows = [
+        ['Provider', p.name, 0],
+        ['Display name', _cpwQ('#cpwDisplayName').value, 0],
+        [p.idLabel, _cpwQ('#cpwAccountId').value, 1],
+        ['Auth method', _cpwMode === 'auto' ? 'CLI script' : 'Manual credentials', 0]
+    ];
+    _cpwQ('#cpwSummary').innerHTML = rows.map(r =>
+        '<dt>' + _cpwEsc(r[0]) + '</dt><dd class="' + (r[2] ? 'cpw-mono' : '') + '">' + _cpwEsc(r[1]) + '</dd>').join('');
+}
+
+function _cpwPendingChecks() {
+    _cpwQ('#cpwChecks').innerHTML = CPW_CHECK_LABELS.map((c, i) =>
+        '<li class="' + (i === 0 ? 'cpw-run' : '') + '"><span class="cpw-ic"></span>' +
+        '<span class="cpw-ctext"><span>' + _cpwEsc(c) + '</span></span><span class="cpw-t"></span></li>').join('');
+}
+
+function _cpwPaintChecks(checks) {
+    _cpwQ('#cpwChecks').innerHTML = checks.map(c => {
+        const cls = c.status === 'ok' ? 'cpw-ok' : (c.status === 'fail' ? 'cpw-fail' : '');
+        const ic = c.status === 'ok' ? _cpwIcon('cpw-i-check', 11)
+                 : (c.status === 'fail' ? _cpwIcon('cpw-i-x', 11) : '');
+        const dur = c.duration_ms ? (c.duration_ms / 1000).toFixed(1) + 's' : '';
+        return '<li class="' + cls + '"><span class="cpw-ic">' + ic + '</span>' +
+            '<span class="cpw-ctext"><span>' + _cpwEsc(c.label) + '</span>' +
+            (c.error ? '<span class="cpw-cerr">' + _cpwEsc(c.error) + '</span>' : '') +
+            '</span><span class="cpw-t">' + dur + '</span></li>';
+    }).join('');
+}
+
+async function cpwRunChecks() {
+    _cpwVerified = false;
+    _cpwStats = null;
+    _cpwUpdateFooter();
+    _cpwQ('#cpwResult').classList.remove('cpw-show');
+    _cpwQ('#cpwFailNote').classList.remove('cpw-show');
+    _cpwPendingChecks();
+
+    const body = { provider_type: _cpwProvider, provider_id: _cpwQ('#cpwAccountId').value.trim() };
+    if (_cpwSavedId) body.id = _cpwSavedId;
+    else body.credentials = _cpwCollectCredentials().credentials;
+
+    try {
+        const r = await fetch('/api/cloud-providers/validate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        const d = await r.json();
+        if (d.error) {
+            _cpwQ('#cpwChecks').innerHTML = '';
+            _cpwQ('#cpwFailNote').textContent = d.error;
+            _cpwQ('#cpwFailNote').classList.add('cpw-show');
+            _cpwUpdateFooter();
+            return;
+        }
+        _cpwPaintChecks(d.checks || []);
+        if (d.ok) {
+            _cpwStats = d.stats || {};
+            _cpwQ('#cpwSAcc').textContent = _cpwStats.accounts_found || '—';
+            _cpwQ('#cpwSMtd').textContent = _cpwStats.mtd || '—';
+            _cpwQ('#cpwSFrom').textContent = _cpwStats.data_from || '—';
+            _cpwQ('#cpwResult').classList.add('cpw-show');
+            _cpwVerified = true;
+        } else {
+            const failed = (d.checks || []).find(c => c.status === 'fail');
+            _cpwQ('#cpwFailNote').textContent = failed
+                ? (failed.label + ' failed. Fix the problem shown above, then press Re-run.')
+                : 'The connection could not be verified.';
+            _cpwQ('#cpwFailNote').classList.add('cpw-show');
+        }
+    } catch (e) {
+        _cpwQ('#cpwChecks').innerHTML = '';
+        _cpwQ('#cpwFailNote').textContent = 'Could not reach the server to run the checks.';
+        _cpwQ('#cpwFailNote').classList.add('cpw-show');
+    }
+    _cpwUpdateFooter();
+}
+
+// ─── Save ────────────────────────────────────────────────────────────────────
+async function _cpwSave() {
+    const btn = _cpwQ('#cpwNextBtn');
+    const name = _cpwQ('#cpwDisplayName').value.trim();
+    btn.disabled = true;
+    btn.textContent = _cpwSavedId ? 'Finishing…' : 'Saving…';
+
+    try {
+        let providerRowId = _cpwSavedId;
+
+        if (!providerRowId) {
+            const collected = _cpwCollectCredentials();
+            const payload = {
+                provider_type: _cpwProvider,
+                name: name,
+                provider_id: _cpwQ('#cpwAccountId').value.trim(),
+                credentials: collected.credentials
+            };
+            if (collected.extra.cur_bucket) payload.cur_bucket = collected.extra.cur_bucket;
+            if (collected.extra.cur_report_name) payload.cur_report_name = collected.extra.cur_report_name;
+
+            const res = await fetch('/api/cloud-providers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }).then(r => r.json());
+            if (res.error) throw new Error(res.error);
+            providerRowId = res.id;
+
+            // Management / billing account: pull in the linked accounts.
+            try {
+                const disc = await fetch('/api/cloud-providers/discover', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ provider_type: _cpwProvider, credentials: collected.credentials })
+                }).then(r => r.json());
+                const found = (disc.accounts || disc.projects || disc.subscriptions || []).length;
+                if (found > 1) _cpwToast(found + ' linked accounts discovered');
+            } catch (e) { /* discovery is best-effort */ }
+        }
+
+        if (providerRowId) {
+            fetch('/api/cloud-providers/' + providerRowId + '/sync', { method: 'POST' })
+                .catch(() => { /* the first sync runs in the background */ });
+        }
+
+        closeProviderWizard();
+        _cpwToast(name + ' connected');
+        if (typeof loadProviders === 'function') loadProviders();
+        if (typeof _cachedTenantProviderTypes !== 'undefined') _cachedTenantProviderTypes = null;
+    } catch (e) {
+        _cpwQ('#cpwFailNote').textContent = 'Could not save: ' + e.message;
+        _cpwQ('#cpwFailNote').classList.add('cpw-show');
+    } finally {
+        btn.disabled = false;
+        _cpwUpdateFooter();
+    }
+}
+
+// ─── Navigation ──────────────────────────────────────────────────────────────
+function _cpwGo(n) {
+    _cpwStep = n;
+    _cpwQA('#cpwOverlay .cpw-step').forEach(s => s.classList.toggle('cpw-active', Number(s.dataset.cpwStep) === n));
+    _cpwQA('#cpwStepper li').forEach((li, i) => {
+        li.classList.toggle('cpw-active', i + 1 === n);
+        li.classList.toggle('cpw-done', i + 1 < n);
+        li.querySelector('.cpw-num').innerHTML = (i + 1 < n) ? _cpwIcon('cpw-i-check', 12) : String(i + 1);
+    });
+    const p = CPW_PROVIDERS[_cpwProvider];
+    const meta = {
+        1: ['Choose a cloud provider', 'Select the platform you want to connect for cost and usage tracking.'],
+        2: ['Configure ' + p.short + ' access', 'Provide account details and grant read-only access.'],
+        3: ['Verify and save', "We'll run a few checks before saving this provider."]
+    }[n];
+    _cpwQ('#cpwEyebrow').textContent = 'Step ' + n + ' of 3';
+    _cpwQ('#cpwTitle').textContent = meta[0];
+    _cpwQ('#cpwSubtitle').textContent = meta[1];
+    _cpwQ('#cpwBackBtn').hidden = (n === 1);
+    _cpwQ('#cpwOverlay .cpw-body').scrollTop = 0;
+    if (n !== 2) _cpwStopPolling();
+    if (n === 2) {
+        setTimeout(() => _cpwQ('#cpwDisplayName').focus(), 50);
+        if (_cpwMode === 'auto') _cpwStartPolling();
+    }
+    if (n === 3) { _cpwRenderSummary(); cpwRunChecks(); }
+    _cpwUpdateFooter();
+}
+
+function _cpwUpdateFooter() {
+    const b = _cpwQ('#cpwNextBtn');
+    if (_cpwStep === 3) {
+        b.innerHTML = _cpwIcon('cpw-i-check', 15) + (_cpwSavedId ? 'Finish' : 'Save provider');
+        b.disabled = !_cpwVerified;
+    } else {
+        b.innerHTML = 'Continue' + _cpwIcon('cpw-i-arrow', 15);
+        b.disabled = false;
+    }
+}
+
+function _cpwToast(msg) {
+    const t = _cpwQ('#cpwToast');
+    t.querySelector('span').textContent = msg;
+    t.classList.add('cpw-show');
+    clearTimeout(t._cpwHide);
+    t._cpwHide = setTimeout(() => t.classList.remove('cpw-show'), 2600);
+}
+
+// ─── Wiring ──────────────────────────────────────────────────────────────────
+(function cpwInit() {
+    const form = document.getElementById('cpwForm');
+    if (!form) return;   // wizard markup not present on this page
+
+    form.addEventListener('submit', e => {
+        e.preventDefault();
+        if (_cpwStep === 1) return _cpwGo(2);
+        if (_cpwStep === 2) { if (_cpwValidateStep2()) _cpwGo(3); return; }
+        _cpwSave();
+    });
+
+    document.getElementById('cpwBackBtn').addEventListener('click', () => _cpwGo(_cpwStep - 1));
+    document.getElementById('cpwEditBack').addEventListener('click', e => { e.preventDefault(); _cpwGo(2); });
+    document.getElementById('cpwRerun').addEventListener('click', cpwRunChecks);
+    document.getElementById('cpwRegen').addEventListener('click', e => {
+        e.preventDefault(); _cpwStartToken(); _cpwToast('New token generated');
+    });
+    document.getElementById('cpwCopyCmd').addEventListener('click', () => {
+        const text = (document.getElementById('cpwCmd').textContent || '').replace(/^\$\s*/, '');
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => _cpwToast('Copied to clipboard'));
+    });
+
+    _cpwQA('#cpwOverlay .cpw-seg button').forEach(b => b.addEventListener('click', () => {
+        _cpwMode = b.dataset.cpwMode;
+        _cpwQA('#cpwOverlay .cpw-seg button').forEach(x => {
+            const on = x === b;
+            x.classList.toggle('cpw-active', on);
+            x.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        document.getElementById('cpwModeAuto').hidden = (_cpwMode !== 'auto');
+        document.getElementById('cpwModeManual').hidden = (_cpwMode !== 'manual');
+        if (_cpwMode === 'auto') _cpwStartPolling(); else _cpwStopPolling();
+    }));
+
+    _cpwQA('#cpwOverlay [data-cpw-close]').forEach(b => b.addEventListener('click', closeProviderWizard));
+
+    document.getElementById('cpwOverlay').addEventListener('mousedown', e => {
+        if (e.target === e.currentTarget) closeProviderWizard();
+    });
+
+    // Live re-validation once a field has already been marked.
+    document.getElementById('cpwOverlay').addEventListener('input', e => {
+        const field = e.target.closest('.cpw-field');
+        if (!field) return;
+        if (!field.classList.contains('cpw-has-error') && !field.classList.contains('cpw-valid')) return;
+        const id = field.dataset.cpwF;
+        const p = CPW_PROVIDERS[_cpwProvider];
+        const v = (e.target.value || '').trim();
+        let re = null;
+        if (id === 'cpwAccountId') re = p.idRe;
+        else if (id === 'cpwDisplayName') re = null;
+        else { const f = p.manual.find(x => x.id === id); re = f ? f.re : null; }
+        _cpwSetState(id, !!v && (!re || re.test(v)));
+    });
+
+    // Show / hide for secret inputs.
+    document.getElementById('cpwOverlay').addEventListener('click', e => {
+        const r = e.target.closest('[data-cpw-reveal]');
+        if (!r) return;
+        const i = document.getElementById(r.dataset.cpwReveal);
+        i.type = (i.type === 'password') ? 'text' : 'password';
+        r.textContent = (i.type === 'password') ? 'Show' : 'Hide';
+    });
+
+    // Esc closes; Tab is trapped inside the dialog.
+    document.addEventListener('keydown', e => {
+        const ov = document.getElementById('cpwOverlay');
+        if (!ov || ov.hidden) return;
+        if (e.key === 'Escape') { closeProviderWizard(); return; }
+        if (e.key !== 'Tab') return;
+        const nodes = ov.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])');
+        const visible = Array.from(nodes).filter(el => el.offsetParent !== null);
+        if (!visible.length) return;
+        const first = visible[0], last = visible[visible.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+})();
 
 function showProviderModal(id) {
     _editProviderId = id || null;
