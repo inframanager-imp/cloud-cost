@@ -85,7 +85,7 @@ from azure_fetcher import (fetch_cost_data, fetch_activity_logs, resolve_caller_
 from email_report import send_report_email, send_test_email, _build_report_html, send_custom_report, preview_custom_report, build_client_report_html
 from chatbot import process_chat_message
 from resource_config_display import build_display_payload, enrich_list_row
-from budget_manager import check_budgets, check_data_freshness
+from budget_manager import check_budgets, check_data_freshness, check_integration_alerts
 from slack_notifier import test_webhook as slack_test_webhook
 
 app = Flask(__name__)
@@ -99,6 +99,11 @@ ADMIN_PASSWORD_HASH = generate_password_hash(os.getenv("ADMIN_PASSWORD", "admin"
 
 # Initialize database
 init_db()
+
+# tenant_integrations lives outside init_db(), which returns early on
+# Postgres; this helper emits engine-appropriate DDL and runs on both.
+from database import ensure_integrations_schema
+ensure_integrations_schema()
 
 # Clear stale sync status on startup (prevents stuck "running" state after restart)
 try:
@@ -4678,6 +4683,14 @@ def _run_auto_sync():
         activity_sync_status = {"running": False, "message": f"Auto-sync done: {total_events} events", "progress": 100}
         print(f"[Auto-Sync] Complete — {total_records} cost records, {total_events} activity events")
 
+        # Integrations have no row in `budgets`, so their budget breaches
+        # and renewal reminders are swept here, once per tick for every
+        # tenant. Each alert is logged and fires only once per key.
+        try:
+            check_integration_alerts()
+        except Exception as _ia_err:
+            print(f"[Integrations] Alert check failed: {type(_ia_err).__name__}")
+
     except Exception as e:
         print(f"[Auto-Sync] Error: {e}")
         sync_status = {"running": False, "message": f"Auto-sync failed: {str(e)}", "progress": 0}
@@ -5987,6 +6000,51 @@ def api_cloud_provider_backfill(pk):
     return jsonify({"message": f"Backfilling up to {months} months from Cost Explorer for {provider['name']}"})
 
 
+@app.route("/api/cloud-providers/validate", methods=["POST"])
+@login_required
+def api_cloud_providers_validate():
+    """Run the Add-Provider wizard's connection checks against the real APIs.
+
+    Returns per-check status/duration/error plus the headline stats. A provider
+    that fails to connect is a 200 with ok=false -- not an HTTP error -- so the
+    wizard can render each failed check inline.
+    """
+    body = request.get_json(silent=True) or {}
+    provider_type = (body.get("provider_type") or "").lower()
+    provider_id = (body.get("provider_id") or "").strip()
+    credentials = body.get("credentials") or {}
+
+    if provider_type not in ("aws", "azure", "gcp"):
+        return jsonify({"error": "Connection checks support aws, azure and gcp only"}), 400
+
+    # CLI-script flow: the setup script posts the credentials straight to the
+    # server, so the browser never holds them. Re-read them from the saved row
+    # instead of asking the client to send what it does not have.
+    if not credentials and body.get("id"):
+        try:
+            prov = get_cloud_provider(int(body["id"]), tenant_id=current_tenant_id())
+        except (TypeError, ValueError):
+            prov = None
+        if not prov:
+            return jsonify({"error": "Provider not found"}), 404
+        creds = prov.get("credentials_json") or {}
+        if isinstance(creds, str):
+            try:
+                creds = json.loads(creds)
+            except ValueError:
+                creds = {}
+        credentials = creds
+        provider_id = provider_id or (prov.get("provider_id") or "")
+
+    try:
+        from provider_validator import validate_provider
+        return jsonify(validate_provider(provider_type, provider_id, credentials))
+    except Exception as e:
+        # Never echo the request body back -- it carries secrets.
+        print(f"[Validate] {provider_type} check failed to run: {type(e).__name__}")
+        return jsonify({"error": f"Could not run connection checks: {e}"}), 500
+
+
 @app.route("/api/cloud-providers/discover", methods=["POST"])
 @login_required
 def api_cloud_providers_discover():
@@ -6694,6 +6752,20 @@ def _sync_manual_saas_cost(tenant_id):
             )
     conn.commit()
     conn.close()
+
+
+# ── Integrations page (registry-driven) ──────────────────────────────────
+from integrations_api import register_integrations_api
+from database import update_integration_settings as _upd_intg_settings
+
+register_integrations_api(
+    app,
+    login_required=login_required,
+    current_tenant_id=current_tenant_id,
+    legacy_manual_mirror=_sync_manual_saas_cost,
+    get_integration_settings=get_integration_settings,
+    save_integration_settings=_upd_intg_settings,
+)
 
 
 def _apply_openai_chatgpt_cost(tenant_id):

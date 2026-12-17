@@ -5443,6 +5443,286 @@ def get_client_filter_values(cloud: str, filter_type: str, tenant_id: int) -> li
     return result
 
 
+# ─── Tenant integrations (Integrations page) ─────────────────────────────────
+# One row per (tenant, tool) instead of a column per tool-field. init_db()
+# returns early on Postgres, so this schema is created by its own engine-aware
+# helper that runs on both engines at startup.
+
+_INTEGRATION_COLUMNS = (
+    "plan", "seats", "cost", "cycle", "renewal", "owner", "budget",
+    "alert_on", "remind_on",
+)
+
+
+def ensure_integrations_schema():
+    """Create tenant_integrations if absent and backfill it from the old
+    integration_settings columns. Safe to call on every boot and on both
+    engines; does nothing once the table exists and the backfill has run."""
+    conn = get_db()
+    try:
+        if DB_ENGINE == "postgres":
+            ddl = """
+                CREATE TABLE IF NOT EXISTS tenant_integrations (
+                    id SERIAL PRIMARY KEY,
+                    tenant_id INTEGER NOT NULL,
+                    tool_id TEXT NOT NULL,
+                    connected INTEGER DEFAULT 0,
+                    credentials_json TEXT DEFAULT '{}',
+                    plan TEXT DEFAULT '',
+                    seats REAL DEFAULT 0,
+                    cost REAL DEFAULT 0,
+                    cycle TEXT DEFAULT 'monthly',
+                    renewal TEXT DEFAULT '',
+                    owner TEXT DEFAULT '',
+                    budget REAL DEFAULT 0,
+                    alert_on INTEGER DEFAULT 0,
+                    remind_on INTEGER DEFAULT 1,
+                    last_synced_at TEXT,
+                    last_sync_error TEXT DEFAULT '',
+                    updated_at TEXT,
+                    CONSTRAINT tenant_integrations_unique UNIQUE (tenant_id, tool_id)
+                )
+            """
+        else:
+            ddl = """
+                CREATE TABLE IF NOT EXISTS tenant_integrations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tenant_id INTEGER NOT NULL,
+                    tool_id TEXT NOT NULL,
+                    connected INTEGER DEFAULT 0,
+                    credentials_json TEXT DEFAULT '{}',
+                    plan TEXT DEFAULT '',
+                    seats REAL DEFAULT 0,
+                    cost REAL DEFAULT 0,
+                    cycle TEXT DEFAULT 'monthly',
+                    renewal TEXT DEFAULT '',
+                    owner TEXT DEFAULT '',
+                    budget REAL DEFAULT 0,
+                    alert_on INTEGER DEFAULT 0,
+                    remind_on INTEGER DEFAULT 1,
+                    last_synced_at TEXT,
+                    last_sync_error TEXT DEFAULT '',
+                    updated_at TEXT,
+                    UNIQUE (tenant_id, tool_id)
+                )
+            """
+        conn.execute(ddl)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tenant_integrations_tenant "
+            "ON tenant_integrations(tenant_id)"
+        )
+
+        # One row per alert already sent, so a 30-minute scheduler tick does not
+        # re-send the same budget breach or renewal reminder.
+        if DB_ENGINE == "postgres":
+            log_ddl = """
+                CREATE TABLE IF NOT EXISTS integration_alert_log (
+                    id SERIAL PRIMARY KEY,
+                    tenant_id INTEGER,
+                    tool_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    alert_key TEXT NOT NULL,
+                    sent_at TEXT
+                )
+            """
+        else:
+            log_ddl = """
+                CREATE TABLE IF NOT EXISTS integration_alert_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tenant_id INTEGER,
+                    tool_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    alert_key TEXT NOT NULL,
+                    sent_at TEXT
+                )
+            """
+        conn.execute(log_ddl)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_integration_alert_log_lookup "
+            "ON integration_alert_log(tenant_id, tool_id, kind, alert_key)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    try:
+        _backfill_tenant_integrations()
+    except Exception as exc:                      # never block startup on a backfill
+        print("[Integrations] Backfill skipped: %s" % exc)
+
+
+def _backfill_tenant_integrations():
+    """Copy the 7 pre-existing integrations out of integration_settings.
+
+    Runs once per tenant/tool: a row that already exists is left alone, so a
+    user editing a tool after the migration is never overwritten on restart.
+    Atlassian is deliberately NOT migrated -- its credentials live in
+    cloud_providers and drive the live cost sync; moving them would break it.
+    """
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT * FROM integration_settings").fetchall()
+    except Exception:
+        conn.close()
+        return
+
+    existing = set()
+    for r in conn.execute("SELECT tenant_id, tool_id FROM tenant_integrations").fetchall():
+        existing.add((r["tenant_id"], r["tool_id"]))
+
+    now = datetime.utcnow().isoformat()
+    made = 0
+    for row in rows:
+        s = dict(row)
+        tid = s.get("tenant_id") or 1
+
+        def _put(tool_id, creds, connected, seats=0, cost=0.0):
+            nonlocal made
+            if (tid, tool_id) in existing:
+                return
+            creds = {k: v for k, v in (creds or {}).items() if v}
+            conn.execute(
+                "INSERT INTO tenant_integrations "
+                "(tenant_id, tool_id, connected, credentials_json, seats, cost, cycle, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (tid, tool_id, 1 if connected else 0, json.dumps(creds),
+                 seats or 0, cost or 0, "monthly", now),
+            )
+            existing.add((tid, tool_id))
+            made += 1
+
+        _put("bitbucket",
+             {"ws": s.get("bitbucket_workspace", ""), "token": s.get("bitbucket_token", "")},
+             s.get("bitbucket_enabled"))
+        # Flat monthly costs map to one "seat" priced at that amount, which keeps
+        # the stored monthly total identical under seats x cost.
+        _put("cursor", {"token": s.get("cursor_api_key", "")}, s.get("cursor_enabled"),
+             seats=1 if (s.get("cursor_monthly_cost") or 0) else 0,
+             cost=s.get("cursor_monthly_cost") or 0)
+        _put("openai",
+             {"org": s.get("openai_org_id", ""), "token": s.get("openai_api_key", "")},
+             s.get("openai_enabled"))
+        _put("twilio", {"token": s.get("twilio_api_key", "")}, s.get("twilio_enabled"),
+             seats=1 if (s.get("twilio_monthly_cost") or 0) else 0,
+             cost=s.get("twilio_monthly_cost") or 0)
+        _put("sendgrid", {"token": s.get("sendgrid_api_key", "")}, s.get("sendgrid_enabled"),
+             seats=1 if (s.get("sendgrid_monthly_cost") or 0) else 0,
+             cost=s.get("sendgrid_monthly_cost") or 0)
+
+        cg_seats = float(s.get("openai_chatgpt_seats") or 0)
+        cg_total = float(s.get("openai_chatgpt_monthly") or 0)
+        if cg_total or cg_seats:
+            per_seat = (cg_total / cg_seats) if cg_seats else cg_total
+            _put("chatgpt", {}, cg_total > 0,
+                 seats=cg_seats or (1 if cg_total else 0), cost=round(per_seat, 2))
+
+    conn.commit()
+    conn.close()
+    if made:
+        print("[Integrations] Backfilled %d integration row(s) from integration_settings" % made)
+
+
+def get_tenant_integrations(tenant_id):
+    """All saved integration rows for a tenant, keyed by tool_id.
+    credentials_json is returned raw (secrets still encrypted)."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM tenant_integrations WHERE tenant_id IS ?", (tenant_id,)
+        ).fetchall()
+    except Exception:
+        conn.close()
+        return {}
+    out = {}
+    for r in rows:
+        d = dict(r)
+        try:
+            d["credentials"] = json.loads(d.get("credentials_json") or "{}")
+        except (TypeError, ValueError):
+            d["credentials"] = {}
+        d.pop("credentials_json", None)
+        out[d["tool_id"]] = d
+    conn.close()
+    return out
+
+
+def get_tenant_integration(tenant_id, tool_id):
+    return get_tenant_integrations(tenant_id).get(tool_id)
+
+
+def upsert_tenant_integration(tenant_id, tool_id, fields, credentials=None):
+    """Insert or update one integration. `credentials` replaces the stored map
+    when given (secrets must already be encrypted by the caller); omit it to
+    leave saved credentials untouched."""
+    conn = get_db()
+    existing = conn.execute(
+        "SELECT id, credentials_json FROM tenant_integrations WHERE tenant_id IS ? AND tool_id=?",
+        (tenant_id, tool_id),
+    ).fetchone()
+
+    if credentials is None and existing:
+        creds_str = existing["credentials_json"] or "{}"
+    else:
+        creds_str = json.dumps(credentials or {})
+
+    now = datetime.utcnow().isoformat()
+    sets = {
+        "plan": fields.get("plan", ""),
+        "seats": fields.get("seats", 0) or 0,
+        "cost": fields.get("cost", 0) or 0,
+        "cycle": fields.get("cycle", "monthly") or "monthly",
+        "renewal": fields.get("renewal", "") or "",
+        "owner": fields.get("owner", "") or "",
+        "budget": fields.get("budget", 0) or 0,
+        "alert_on": 1 if fields.get("alert_on") else 0,
+        "remind_on": 1 if fields.get("remind_on") else 0,
+        "connected": 1 if fields.get("connected") else 0,
+    }
+
+    if existing:
+        conn.execute(
+            "UPDATE tenant_integrations SET plan=?, seats=?, cost=?, cycle=?, renewal=?, "
+            "owner=?, budget=?, alert_on=?, remind_on=?, connected=?, credentials_json=?, "
+            "updated_at=? WHERE id=?",
+            (sets["plan"], sets["seats"], sets["cost"], sets["cycle"], sets["renewal"],
+             sets["owner"], sets["budget"], sets["alert_on"], sets["remind_on"],
+             sets["connected"], creds_str, now, existing["id"]),
+        )
+        row_id = existing["id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO tenant_integrations (tenant_id, tool_id, connected, credentials_json, "
+            "plan, seats, cost, cycle, renewal, owner, budget, alert_on, remind_on, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (tenant_id, tool_id, sets["connected"], creds_str, sets["plan"], sets["seats"],
+             sets["cost"], sets["cycle"], sets["renewal"], sets["owner"], sets["budget"],
+             sets["alert_on"], sets["remind_on"], now),
+        )
+        row_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return row_id
+
+
+def delete_tenant_integration(tenant_id, tool_id):
+    conn = get_db()
+    conn.execute("DELETE FROM tenant_integrations WHERE tenant_id IS ? AND tool_id=?",
+                 (tenant_id, tool_id))
+    conn.commit()
+    conn.close()
+
+
+def record_integration_sync(tenant_id, tool_id, error=None):
+    conn = get_db()
+    conn.execute(
+        "UPDATE tenant_integrations SET last_synced_at=?, last_sync_error=? "
+        "WHERE tenant_id IS ? AND tool_id=?",
+        (datetime.utcnow().isoformat(), error or "", tenant_id, tool_id),
+    )
+    conn.commit()
+    conn.close()
+
+
 if __name__ == "__main__":
     init_db()
     print("Database setup complete.")

@@ -1,0 +1,381 @@
+"""REST layer for the Integrations page.
+
+Registered from app.py via register_integrations_api(app, deps) so that
+login_required / current_tenant_id can be passed in rather than imported,
+which would be circular.
+
+Contract with the frontend:
+  GET    /api/integrations              catalogue + saved state + stats
+  PUT    /api/integrations/<id>         save credentials and/or plan details
+  POST   /api/integrations/<id>/test    validate credentials, read-only
+  POST   /api/integrations/<id>/sync    pull fresh usage/cost where possible
+  DELETE /api/integrations/<id>         disconnect and clear credentials
+  GET    /api/integrations/<id>/costs   this tool's recent cost rows
+
+Secrets never travel back to the browser. A saved secret is reported as
+{"saved": true} only; the drawer shows "•••• saved" with a Replace action.
+"""
+
+import json
+import traceback
+from datetime import datetime, timedelta
+
+from flask import jsonify, request
+
+import crypto_box
+import integrations_registry as reg
+from database import (
+    get_db,
+    get_tenant_integrations,
+    upsert_tenant_integration,
+    delete_tenant_integration,
+    record_integration_sync,
+)
+
+# Tools whose cost already reaches cost_data through an older, still-live path.
+# The new mirror skips these so a month is never counted twice.
+_LEGACY_MIRROR = {"twilio", "sendgrid", "chatgpt", "openai", "cursor", "atlassian"}
+
+# Atlassian credentials live in cloud_providers and drive the existing cost
+# sync; this page reflects that row rather than taking ownership of it.
+_EXTERNAL_CREDS = {"atlassian"}
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+def _atlassian_row(tenant_id):
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT provider_id, name, enabled FROM cloud_providers "
+            "WHERE provider_type='atlassian' AND tenant_id IS ? LIMIT 1",
+            (tenant_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
+def _credential_state(tool_id, creds):
+    """What the browser is allowed to know about saved credentials."""
+    out = {}
+    for f in reg.auth_fields(tool_id):
+        val = creds.get(f["id"], "")
+        if f.get("secret"):
+            out[f["id"]] = {"saved": bool(val)}
+        else:
+            # Non-secret identifiers (org id, workspace) are safe to echo so the
+            # drawer can show what is configured.
+            out[f["id"]] = {"saved": bool(val), "value": crypto_box.decrypt(val) if val else ""}
+    return out
+
+
+def _month_start():
+    return datetime.utcnow().strftime("%Y-%m-01")
+
+
+def _tool_month_spend(tenant_id):
+    """Current-month spend per cloud_provider id, for the connected tools."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT cloud_provider, SUM(cost) AS total FROM cost_data "
+            "WHERE date >= ? AND tenant_id IS ? GROUP BY cloud_provider",
+            (_month_start(), tenant_id),
+        ).fetchall()
+        return {r["cloud_provider"]: float(r["total"] or 0) for r in rows}
+    except Exception:
+        return {}
+    finally:
+        conn.close()
+
+
+def _mirror_cost(tenant_id, tool_id, row):
+    """Write a manual tool's plan cost into cost_data for the current month.
+
+    Only for tools with no legacy mirror; see _LEGACY_MIRROR. Deletes the same
+    key first, so re-saving replaces rather than accumulates.
+    """
+    if tool_id in _LEGACY_MIRROR:
+        return
+    t = reg.tool(tool_id) or {}
+    month = _month_start()
+    monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+    conn = get_db()
+    try:
+        conn.execute(
+            "DELETE FROM cost_data WHERE cloud_provider=? AND date=? AND tenant_id IS ?",
+            (tool_id, month, tenant_id),
+        )
+        if monthly > 0 and row.get("connected"):
+            conn.execute(
+                "INSERT INTO cost_data (date,resource_group,service_name,resource_type,"
+                "resource_name,meter_category,meter_subcategory,cost,currency,subscription_id,"
+                "tags,cloud_provider,tenant_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (month, "", t.get("name", tool_id), "Subscription",
+                 row.get("plan") or "Subscription", "Subscription", "",
+                 monthly, "USD", tool_id, "{}", tool_id, tenant_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _safe_error(exc):
+    """Message fit to show a user: no key material, bounded length."""
+    import re
+    msg = str(exc) or type(exc).__name__
+    msg = re.sub(r"\b([A-Za-z0-9/+_-]{32,})\b", "[redacted]", msg)
+    return msg[:240]
+
+
+# ── registration ─────────────────────────────────────────────────────────────
+
+def register_integrations_api(app, login_required, current_tenant_id,
+                              legacy_manual_mirror=None, get_integration_settings=None,
+                              save_integration_settings=None):
+
+    def _write_through_legacy(tenant_id, tool_id, row):
+        """twilio / sendgrid still mirror their cost from integration_settings;
+        keep that column in step so there is exactly one writer."""
+        if tool_id not in ("twilio", "sendgrid"):
+            return
+        if not (get_integration_settings and save_integration_settings and legacy_manual_mirror):
+            return
+        try:
+            monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+            s = dict(get_integration_settings(tenant_id or 1) or {})
+            s["%s_monthly_cost" % tool_id] = monthly if row.get("connected") else 0
+            s["%s_enabled" % tool_id] = 1 if row.get("connected") else 0
+            save_integration_settings(s, tenant_id or 1)
+            legacy_manual_mirror(tenant_id)
+        except Exception as exc:
+            print("[Integrations] legacy write-through failed for %s: %s"
+                  % (tool_id, type(exc).__name__))
+
+    # ---- catalogue + state ----------------------------------------------
+    @app.route("/api/integrations", methods=["GET"])
+    @login_required
+    def api_integrations_list():
+        tid = current_tenant_id()
+        cat = reg.public_catalogue()
+        saved = get_tenant_integrations(tid)
+        spend = _tool_month_spend(tid)
+
+        atl = _atlassian_row(tid)
+        connected = 0
+        seats_total = 0.0
+        alerts_on = 0
+        tracked = 0.0
+
+        for entry in cat["tools"]:
+            tool_id = entry["id"]
+            row = saved.get(tool_id) or {}
+            creds = row.get("credentials") or {}
+
+            is_connected = bool(row.get("connected"))
+            if tool_id == "atlassian":
+                # Driven by the Cloud Providers record, not by this page.
+                is_connected = bool(atl and atl.get("enabled"))
+                entry["external_creds"] = True
+                entry["external_hint"] = (
+                    "Atlassian credentials are managed on the Cloud Providers page; "
+                    "its cost sync reads them from there."
+                )
+
+            monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+            actual = spend.get(tool_id, 0.0)
+
+            entry["state"] = {
+                "connected": is_connected,
+                "plan": row.get("plan") or "",
+                "seats": row.get("seats") or 0,
+                "cost": row.get("cost") or 0,
+                "cycle": row.get("cycle") or "monthly",
+                "renewal": row.get("renewal") or "",
+                "owner": row.get("owner") or "",
+                "budget": row.get("budget") or 0,
+                "alert_on": bool(row.get("alert_on")),
+                "remind_on": bool(row.get("remind_on", 1)),
+                "last_synced_at": row.get("last_synced_at") or "",
+                "last_sync_error": row.get("last_sync_error") or "",
+                "estimated_monthly": monthly,
+                "actual_monthly": round(actual, 2),
+                "credentials": _credential_state(tool_id, creds),
+            }
+
+            if is_connected:
+                connected += 1
+                seats_total += float(row.get("seats") or 0)
+                tracked += actual if actual > 0 else monthly
+                if row.get("alert_on"):
+                    alerts_on += 1
+
+        cat["stats"] = {
+            "connected": connected,
+            "total": len(cat["tools"]),
+            "tracked_monthly": round(tracked, 2),
+            "seats": int(seats_total),
+            "alerts_on": alerts_on,
+        }
+        return jsonify(cat)
+
+    # ---- save ------------------------------------------------------------
+    @app.route("/api/integrations/<tool_id>", methods=["PUT"])
+    @login_required
+    def api_integrations_save(tool_id):
+        t = reg.tool(tool_id)
+        if not t:
+            return jsonify({"error": "Unknown integration"}), 404
+        tid = current_tenant_id()
+        body = request.get_json(silent=True) or {}
+
+        # ---- plan fields
+        def _num(key):
+            try:
+                return float(body.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        fields = {
+            "plan": (body.get("plan") or "").strip()[:120],
+            "seats": _num("seats"),
+            "cost": _num("cost"),
+            "cycle": "annual" if body.get("cycle") == "annual" else "monthly",
+            "renewal": (body.get("renewal") or "").strip()[:32],
+            "owner": (body.get("owner") or "").strip()[:200],
+            "budget": _num("budget"),
+            "alert_on": bool(body.get("alert_on")),
+            "remind_on": bool(body.get("remind_on")),
+            "connected": True,
+        }
+
+        if t.get("manual") and fields["seats"] <= 0 and fields["cost"] <= 0:
+            return jsonify({"error": "This tool has no billing API, so plan and "
+                                     "seat details are required."}), 400
+
+        # ---- credentials
+        existing = (get_tenant_integrations(tid).get(tool_id) or {}).get("credentials") or {}
+        creds = dict(existing)
+        incoming = body.get("credentials") or {}
+        missing = []
+        for f in reg.auth_fields(tool_id):
+            fid = f["id"]
+            if fid in incoming:
+                val = (incoming.get(fid) or "").strip()
+                if val:
+                    creds[fid] = crypto_box.encrypt(val) if f.get("secret") else val
+                elif f.get("secret"):
+                    pass            # blank means "keep the saved secret"
+                else:
+                    creds[fid] = ""
+            if f.get("req") and not creds.get(fid) and tool_id not in _EXTERNAL_CREDS:
+                missing.append(f["label"])
+
+        if missing and not t.get("manual"):
+            return jsonify({"error": "Required: %s" % ", ".join(missing)}), 400
+
+        upsert_tenant_integration(tid, tool_id, fields, credentials=creds)
+
+        row = dict(fields)
+        _mirror_cost(tid, tool_id, row)
+        _write_through_legacy(tid, tool_id, row)
+
+        return jsonify({"ok": True, "estimated_monthly":
+                        reg.monthly_cost(fields["seats"], fields["cost"], fields["cycle"])})
+
+    # ---- test ------------------------------------------------------------
+    @app.route("/api/integrations/<tool_id>/test", methods=["POST"])
+    @login_required
+    def api_integrations_test(tool_id):
+        t = reg.tool(tool_id)
+        if not t:
+            return jsonify({"error": "Unknown integration"}), 404
+        if t.get("manual"):
+            return jsonify({"ok": False,
+                            "message": "%s has no API to test against." % t["name"]}), 400
+
+        tid = current_tenant_id()
+        saved = (get_tenant_integrations(tid).get(tool_id) or {}).get("credentials") or {}
+        # A test before the first save uses the values in the drawer.
+        incoming = (request.get_json(silent=True) or {}).get("credentials") or {}
+        creds = {}
+        for f in reg.auth_fields(tool_id):
+            fid = f["id"]
+            val = (incoming.get(fid) or "").strip()
+            creds[fid] = val or crypto_box.decrypt(saved.get(fid, ""))
+
+        from integrations_sync import test_connection
+        try:
+            ok, message = test_connection(tool_id, creds)
+        except Exception as exc:
+            return jsonify({"ok": False, "message": _safe_error(exc)})
+        return jsonify({"ok": bool(ok), "message": message})
+
+    # ---- sync ------------------------------------------------------------
+    @app.route("/api/integrations/<tool_id>/sync", methods=["POST"])
+    @login_required
+    def api_integrations_sync(tool_id):
+        t = reg.tool(tool_id)
+        if not t:
+            return jsonify({"error": "Unknown integration"}), 404
+        tid = current_tenant_id()
+
+        if t.get("sync") == "manual":
+            return jsonify({"ok": False, "message":
+                            "%s has no billing API. Its cost comes from the plan "
+                            "and seat count you entered." % t["name"]}), 400
+        if t.get("sync") == "pending":
+            return jsonify({"ok": False, "message":
+                            "A live sync for %s hasn't been built yet. Plan and seat "
+                            "details are still tracked." % t["name"]}), 400
+
+        from integrations_sync import run_sync
+        try:
+            message = run_sync(tool_id, tid)
+            record_integration_sync(tid, tool_id, error=None)
+            return jsonify({"ok": True, "message": message,
+                            "last_synced_at": datetime.utcnow().isoformat()})
+        except Exception as exc:
+            err = _safe_error(exc)
+            record_integration_sync(tid, tool_id, error=err)
+            return jsonify({"ok": False, "message": err}), 200
+
+    # ---- disconnect ------------------------------------------------------
+    @app.route("/api/integrations/<tool_id>", methods=["DELETE"])
+    @login_required
+    def api_integrations_disconnect(tool_id):
+        if not reg.tool(tool_id):
+            return jsonify({"error": "Unknown integration"}), 404
+        tid = current_tenant_id()
+        delete_tenant_integration(tid, tool_id)
+        _mirror_cost(tid, tool_id, {"connected": False})
+        _write_through_legacy(tid, tool_id, {"connected": False, "seats": 0, "cost": 0})
+        return jsonify({"ok": True})
+
+    # ---- costs -----------------------------------------------------------
+    @app.route("/api/integrations/<tool_id>/costs", methods=["GET"])
+    @login_required
+    def api_integrations_costs(tool_id):
+        if not reg.tool(tool_id):
+            return jsonify({"error": "Unknown integration"}), 404
+        tid = current_tenant_id()
+        since = (datetime.utcnow() - timedelta(days=90)).strftime("%Y-%m-%d")
+        conn = get_db()
+        try:
+            rows = conn.execute(
+                "SELECT date, service_name, resource_name, SUM(cost) AS cost "
+                "FROM cost_data WHERE cloud_provider=? AND date >= ? AND tenant_id IS ? "
+                "GROUP BY date, service_name, resource_name ORDER BY date DESC LIMIT 500",
+                (tool_id, since, tid),
+            ).fetchall()
+            out = [{"date": str(r["date"]), "service": r["service_name"],
+                    "resource": r["resource_name"], "cost": round(float(r["cost"] or 0), 2)}
+                   for r in rows]
+        except Exception as exc:
+            return jsonify({"error": _safe_error(exc)}), 500
+        finally:
+            conn.close()
+        return jsonify({"rows": out, "total": round(sum(r["cost"] for r in out), 2)})
