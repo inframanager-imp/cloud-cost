@@ -6,3 +6,20 @@ __pycache__/
 *.md
 run.sh
 test.sh
+
+# The runtime data directory is a bind mount, never part of the image. It now
+# holds .credential_key at 0600 root:root, which the build cannot read -- with
+# the directory in the context, `docker-compose build` fails outright with
+# "no permission to read from .../data/.credential_key".
+data/
+
+# Database dumps: large, and nothing in the image should see them.
+backups/
+backups-pg/
+
+# Per-tenant frontend checkouts that live beside the app on the server.
+fe-*/
+
+# Secrets never belong in a build context.
+.env
+.env.*
