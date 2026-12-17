@@ -5086,6 +5086,54 @@ def api_tenant_user_delete(uid):
     delete_user(uid, current_tenant_id())
     return jsonify({"message": "User removed"})
 
+@app.route("/api/account/password", methods=["POST"])
+@login_required
+def api_account_change_password():
+    """Let the signed-in user change their own password -- and only their own.
+
+    Scoped to session["user_id"], so it can never reach another account: the
+    row to update comes from the session, never from the request body. The
+    super-admin login is env-backed and has no users row, so it is refused
+    here instead of silently doing nothing.
+    """
+    uid = session.get("user_id")
+    if session.get("is_super_admin") or not uid:
+        return jsonify({
+            "error": "The super-admin login is configured in the environment and "
+                     "has no stored password to change here."
+        }), 400
+
+    body    = request.get_json(silent=True) or {}
+    current = body.get("current_password", "")
+    new     = body.get("new_password", "")
+    confirm = body.get("confirm_password", "")
+
+    if not current or not new:
+        return jsonify({"error": "Current and new password are both required"}), 400
+    if len(new) < 8:
+        return jsonify({"error": "New password must be at least 8 characters"}), 400
+    if new != confirm:
+        return jsonify({"error": "New passwords do not match"}), 400
+    if new == current:
+        return jsonify({"error": "New password must be different from your current one"}), 400
+
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (uid,)).fetchone()
+        if not row:
+            return jsonify({"error": "Account not found"}), 404
+        if not check_password_hash(row["password_hash"], current):
+            return jsonify({"error": "Current password is incorrect"}), 403
+        conn.execute("UPDATE users SET password_hash=? WHERE id=?",
+                     (generate_password_hash(new), uid))
+        conn.commit()
+    finally:
+        conn.close()
+
+    print(f"[Account] Password changed by user id={uid} ({session.get('email')})")
+    return jsonify({"message": "Password updated. Use your new password next time you sign in."})
+
+
 @app.route("/api/tenant/invite", methods=["POST"])
 @login_required
 @role_required("admin")
