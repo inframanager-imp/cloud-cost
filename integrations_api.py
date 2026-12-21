@@ -204,6 +204,11 @@ def register_integrations_api(app, login_required, current_tenant_id,
                 "estimated_monthly": monthly,
                 "actual_monthly": round(actual, 2),
                 "credentials": _credential_state(tool_id, creds),
+                # Connected, takes an API key, and holds none: the plan and seat
+                # figures are the only source of its cost.
+                "manual_mode": bool(
+                    is_connected and entry.get("api") and not entry.get("external_creds")
+                    and not any(creds.get(f["id"]) for f in reg.auth_fields(tool_id))),
             }
 
             if is_connected:
@@ -276,6 +281,7 @@ def register_integrations_api(app, login_required, current_tenant_id,
         creds = dict(prev.get("credentials") or {})
         incoming = body.get("credentials") or {}
         missing = []
+        held = 0
         for f in reg.auth_fields(tool_id):
             fid = f["id"]
             if fid in incoming:
@@ -286,8 +292,25 @@ def register_integrations_api(app, login_required, current_tenant_id,
                     pass            # blank means "keep the saved secret"
                 else:
                     creds[fid] = ""
-            if f.get("req") and not creds.get(fid) and tool_id not in _EXTERNAL_CREDS:
-                missing.append(f["label"])
+            if f.get("req") and tool_id not in _EXTERNAL_CREDS:
+                if creds.get(fid):
+                    held += 1
+                else:
+                    missing.append(f["label"])
+
+        # An API tool saved with no credentials at all is tracked by hand.
+        # Not every customer can obtain a key -- Anthropic's Admin key needs a
+        # team organisation, for one -- and a tool whose spend we cannot record
+        # at all is worse than one recorded from its plan. Credentials that are
+        # only partly filled stay an error: that is a slip, not a choice.
+        manual_fallback = bool(missing) and held == 0 and not t.get("manual")
+        if manual_fallback:
+            if fields["seats"] <= 0 and fields["cost"] <= 0:
+                return jsonify({"error":
+                                "Enter %s, or fill in seats and cost per seat to "
+                                "track %s by hand."
+                                % (" and ".join(missing), t["name"])}), 400
+            missing = []
 
         if missing and not t.get("manual"):
             return jsonify({"error": "Required: %s" % ", ".join(missing)}), 400
@@ -298,7 +321,9 @@ def register_integrations_api(app, login_required, current_tenant_id,
         _mirror_cost(tid, tool_id, row)
         _write_through_legacy(tid, tool_id, row)
 
-        return jsonify({"ok": True, "estimated_monthly":
+        return jsonify({"ok": True,
+                        "manual_mode": bool(manual_fallback),
+                        "estimated_monthly":
                         reg.monthly_cost(fields["seats"], fields["cost"], fields["cycle"])})
 
     # ---- test ------------------------------------------------------------
