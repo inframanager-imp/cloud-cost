@@ -6837,7 +6837,10 @@ document.addEventListener('DOMContentLoaded', function() {
         if (on) {
             h += '<button type="button" class="ig-btn ig-btn-sm" onclick="igViewCosts(\'' +
                 igEsc(t.id) + '\')">Costs</button>';
-        } else if (t.api) {
+        } else if (t.api && !t.external_creds) {
+            // Atlassian's credentials live in cloud_providers, not here, so a
+            // test from this card could only ever fail. The drawer already
+            // hides its Test button for the same reason.
             h += '<button type="button" class="ig-btn ig-btn-sm" onclick="igQuickTest(\'' +
                 igEsc(t.id) + '\')">Test</button>';
         }
@@ -7175,16 +7178,30 @@ document.addEventListener('DOMContentLoaded', function() {
 
     window.igViewCosts = function (id) {
         var t = igById(id); if (!t) return;
-        // Cost Data filters by cloud_provider, which is the tool id for these rows.
-        if (typeof navigateTo === 'function') navigateTo('cost-data');
-        var sel = document.getElementById('filter-cloud-provider') || document.getElementById('cd-provider');
-        if (sel) {
-            sel.value = id;
-            if (typeof sel.onchange === 'function') sel.onchange();
-            else sel.dispatchEvent(new Event('change'));
-        } else {
-            igToast('Showing all cost data — filter by "' + t.name + '"', true);
+        // The page is 'costs', not 'cost-data' -- navigateTo hides every section
+        // and then shows the one whose id matches, so a wrong name leaves the
+        // user staring at a blank page.
+        //
+        // Cost Data consumes window._pendingCostView on entry, the same hook
+        // "Open in Cost Data" uses from a custom report. A tool's mirrored rows
+        // are stored with cloud_provider = the tool id, so passing the id as
+        // `cloud` filters the table to that tool.
+        if (typeof navigateTo !== 'function') {
+            igToast('Could not open Cost Data', false);
+            return;
         }
+        var now = new Date();
+        var y = now.getFullYear();
+        var m = String(now.getMonth() + 1);
+        var d = String(now.getDate());
+        if (m.length < 2) m = '0' + m;
+        if (d.length < 2) d = '0' + d;
+        window._pendingCostView = {
+            cloud: id,
+            date_from: y + '-' + m + '-01',
+            date_to: y + '-' + m + '-' + d
+        };
+        navigateTo('costs');
     };
 
     /* ── confirm dialog (no window.confirm) ─────────────────────────────── */
