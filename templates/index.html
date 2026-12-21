@@ -6920,6 +6920,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 'An automatic cost sync for ' + igEsc(t.name) + ' has not been built yet — until ' +
                 'it is, the plan and seat details below drive its monthly cost.</div>';
         }
+        if (st.manual_mode) {
+            h += '<div class="ig-note ig-note-info"><strong>Tracked by hand.</strong> ' +
+                igEsc(t.name) + ' is saved with no credentials, so its cost comes from the ' +
+                'plan and seats below. Add credentials whenever you have them.</div>';
+        }
         if (t.external_creds) {
             h += '<div class="ig-note ig-note-info">' + igEsc(t.external_hint || '') + '</div>';
         }
@@ -6928,6 +6933,11 @@ document.addEventListener('DOMContentLoaded', function() {
         var fields = t.auth || [];
         if (fields.length && !t.external_creds) {
             h += '<div class="ig-group"><div class="ig-group-h">Credentials</div>';
+            // Not every provider issues a key to every customer, so these are
+            // not a wall: leaving them all blank tracks the tool by hand.
+            h += '<div class="ig-hint" style="margin:-4px 0 12px">Optional — leave every ' +
+                'field blank to track ' + igEsc(t.name) + ' by hand from the plan and seats ' +
+                'below. Fill them in to test and, where available, sync automatically.</div>';
             for (var i = 0; i < fields.length; i++) {
                 var f = fields[i];
                 var cs = (st.credentials || {})[f.id] || {};
@@ -7126,7 +7136,8 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(function (res) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Save changes'; }
                 if (!res.ok || res.d.error) { igDrawerMsg(res.d.error || 'Could not save.', false); return; }
-                igToast(t.name + ' connected', true);
+                igToast(t.name + (res.d.manual_mode ? ' saved — tracked by hand'
+                                                   : ' connected'), true);
                 igCloseDrawer();
                 loadIntegrationsPage();
             }).catch(function (e) {
