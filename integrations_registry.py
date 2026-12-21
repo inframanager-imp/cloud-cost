@@ -42,7 +42,10 @@ AUTH = {
         {"id": "token", "label": "Admin / Compliance API key", "secret": True, "req": True},
     ],
     "claude": [
-        {"id": "org", "label": "Organization ID", "mono": True, "req": True},
+        # Not required: the Admin API identifies the organisation from the key
+        # itself, so this is a label for your own reference only.
+        {"id": "org", "label": "Organization ID (optional)", "mono": True, "req": False,
+         "hint": "For your reference only — Anthropic identifies the org from the key."},
         {"id": "token", "label": "Admin API key", "secret": True, "req": True, "ph": "sk-ant-admin…",
          "hint": "Console → Settings → Admin keys. Used for the usage & cost API."},
     ],

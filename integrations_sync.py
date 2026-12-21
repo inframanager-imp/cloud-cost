@@ -43,14 +43,59 @@ def _hdr(token, scheme="Bearer", extra=None):
     return h
 
 
+def _detail(resp, limit=220):
+    """The provider's own explanation, if it sent one.
+
+    A bare status code tells the user nothing they can act on. Every provider
+    here returns a message in the body; the shapes differ, so try the common
+    ones and fall back to the raw text.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    msg = None
+    if isinstance(body, dict):
+        for key in ("error", "message", "error_description", "detail", "errorMessage"):
+            val = body.get(key)
+            if isinstance(val, str) and val.strip():
+                msg = val
+                break
+            if isinstance(val, dict):
+                inner = val.get("message") or val.get("detail") or val.get("type")
+                if isinstance(inner, str) and inner.strip():
+                    msg = inner
+                    break
+        if msg is None:
+            errs = body.get("errors")
+            if isinstance(errs, list) and errs:
+                first = errs[0]
+                if isinstance(first, dict):
+                    msg = first.get("message") or first.get("detail")
+                elif isinstance(first, str):
+                    msg = first
+    if msg is None and isinstance(body, str) and body.strip():
+        msg = body
+    if msg is None:
+        msg = (resp.text or "").strip()
+    msg = " ".join(str(msg).split())
+    if not msg:
+        return ""
+    if len(msg) > limit:
+        msg = msg[:limit].rstrip() + "…"
+    return " " + msg
+
+
 def _result(resp, ok_msg, what):
     if resp.status_code in (200, 201, 204):
         return True, ok_msg
     if resp.status_code in (401, 403):
-        return False, "%s rejected the credentials (HTTP %d)." % (what, resp.status_code)
+        return False, "%s rejected the credentials (HTTP %d).%s" % (
+            what, resp.status_code, _detail(resp))
     if resp.status_code == 404:
-        return False, "%s: not found (HTTP 404) — check the account/org identifier." % what
-    return False, "%s returned HTTP %d." % (what, resp.status_code)
+        return False, "%s: not found (HTTP 404) — check the account/org identifier.%s" % (
+            what, _detail(resp))
+    return False, "%s returned HTTP %d.%s" % (what, resp.status_code, _detail(resp))
 
 
 # ── connection tests ─────────────────────────────────────────────────────────
@@ -82,13 +127,29 @@ def _test_openai(c):
 
 
 def _test_claude(c):
+    # The Admin API derives the organisation from the key, so there is no org
+    # path segment. It accepts an Admin API key (sk-ant-admin…) or an
+    # organisation-scoped key; a standard or workspace-scoped key is refused.
     r = requests.get("https://api.anthropic.com/v1/organizations/users?limit=1",
                      headers={"x-api-key": c.get("token", ""),
                               "anthropic-version": "2023-06-01",
                               "Accept": "application/json"},
                      timeout=TIMEOUT)
     if r.status_code == 401:
-        return False, "Anthropic rejected the key. The usage & cost API needs an Admin key."
+        return False, ("Anthropic does not recognise this key (HTTP 401). Check it was "
+                       "copied in full and has not been revoked.%s" % _detail(r))
+    if r.status_code == 403:
+        # The key authenticated and was then refused: it is valid but is not an
+        # admin credential. This is the usual mistake -- a standard sk-ant-api…
+        # key pasted where an Admin key belongs.
+        extra = ""
+        tok = (c.get("token") or "").strip()
+        if tok and not tok.startswith("sk-ant-admin"):
+            extra = " The key you entered does not start with \"sk-ant-admin\"."
+        return False, ("This key is valid but is not an Admin key (HTTP 403). The usage "
+                       "& cost API needs one from Console → Settings → Admin keys; a "
+                       "standard or workspace-scoped API key cannot read it.%s%s"
+                       % (extra, _detail(r)))
     return _result(r, "Anthropic organization reachable.", "Anthropic")
 
 
@@ -166,9 +227,15 @@ def test_connection(tool_id, creds):
     fn = _TESTS.get(tool_id)
     if not fn:
         return False, "No connection test is available for this integration."
-    missing = [k for k, v in creds.items() if not v]
+    # Only the fields the registry marks req: an optional one left blank is not
+    # a reason to refuse the test.
+    import integrations_registry as _reg
+    # Walk the registry, not the payload: a required field missing from the
+    # request altogether is just as unusable as one left blank.
+    required = [f["id"] for f in _reg.auth_fields(tool_id) if f.get("req")]
+    missing = [k for k in required if not (creds.get(k) or "")]
     if missing:
-        return False, "Fill in every credential field before testing."
+        return False, "Fill in every required credential field before testing."
     try:
         return fn(creds)
     except requests.exceptions.Timeout:
