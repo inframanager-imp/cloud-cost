@@ -232,23 +232,39 @@ def register_integrations_api(app, login_required, current_tenant_id,
         tid = current_tenant_id()
         body = request.get_json(silent=True) or {}
 
-        # ---- plan fields
+        # A field the caller did not send keeps its saved value. Replacing the
+        # whole row instead would mean a save that omits alert_on and budget
+        # silently switches the budget alert off -- the drawer always posts
+        # every field, but nothing else should have to.
+        prev = get_tenant_integrations(tid).get(tool_id) or {}
+
         def _num(key):
+            raw = body.get(key) if key in body else prev.get(key)
             try:
-                return float(body.get(key) or 0)
+                return float(raw or 0)
             except (TypeError, ValueError):
                 return 0.0
 
+        def _text(key, limit):
+            raw = body.get(key) if key in body else prev.get(key)
+            return (raw or "").strip()[:limit]
+
+        def _flag(key, default=False):
+            if key in body:
+                return bool(body.get(key))
+            return bool(prev.get(key, default))
+
+        cycle = body.get("cycle") if "cycle" in body else prev.get("cycle")
         fields = {
-            "plan": (body.get("plan") or "").strip()[:120],
+            "plan": _text("plan", 120),
             "seats": _num("seats"),
             "cost": _num("cost"),
-            "cycle": "annual" if body.get("cycle") == "annual" else "monthly",
-            "renewal": (body.get("renewal") or "").strip()[:32],
-            "owner": (body.get("owner") or "").strip()[:200],
+            "cycle": "annual" if cycle == "annual" else "monthly",
+            "renewal": _text("renewal", 32),
+            "owner": _text("owner", 200),
             "budget": _num("budget"),
-            "alert_on": bool(body.get("alert_on")),
-            "remind_on": bool(body.get("remind_on")),
+            "alert_on": _flag("alert_on"),
+            "remind_on": _flag("remind_on", True),
             "connected": True,
         }
 
@@ -257,8 +273,7 @@ def register_integrations_api(app, login_required, current_tenant_id,
                                      "seat details are required."}), 400
 
         # ---- credentials
-        existing = (get_tenant_integrations(tid).get(tool_id) or {}).get("credentials") or {}
-        creds = dict(existing)
+        creds = dict(prev.get("credentials") or {})
         incoming = body.get("credentials") or {}
         missing = []
         for f in reg.auth_fields(tool_id):

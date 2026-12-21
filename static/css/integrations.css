@@ -107,7 +107,10 @@
     font-size:13px; font-weight:650; letter-spacing:.05em; text-transform:uppercase; color:var(--ig-text-3);
 }
 .ig-section-h::after { content:""; flex:1; height:1px; background:var(--ig-border); }
-.ig-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:16px; }
+/* min() so a card never demands more width than the column has: a bare
+   minmax(330px,...) overflows the ~274px content column on a 390px phone
+   and the cards are clipped off the right edge. */
+.ig-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr)); gap:16px; }
 
 .ig-card {
     background:var(--ig-card); border:1px solid var(--ig-border); border-radius:var(--ig-radius);
@@ -115,7 +118,7 @@
 }
 .ig-card:hover { border-color:var(--ig-accent); box-shadow:0 6px 22px rgba(15,23,42,.08); }
 
-.ig-card-top { display:flex; align-items:flex-start; gap:12px; }
+.ig-card-top { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px; }
 .ig-logo {
     width:40px; height:40px; border-radius:9px; flex:none; display:flex; align-items:center;
     justify-content:center; background:var(--ig-bg); border:1px solid var(--ig-border); overflow:hidden;
@@ -124,8 +127,10 @@
 .ig-logo.ig-logo-dark { background:#0f172a; border-color:#0f172a; }
 .ig-logo-mono { width:100%; height:100%; display:flex; align-items:center; justify-content:center;
                 color:#fff; font-weight:700; font-size:16px; }
-.ig-card-id { flex:1; min-width:0; }
-.ig-card-name { display:flex; align-items:center; gap:7px; font-size:15px; font-weight:620; color:var(--ig-text); }
+.ig-card-id { flex:1 1 150px; min-width:0; }
+/* A long tool name must not be clipped: let the name row wrap rather than
+   squeeze it, and on a phone let the status pill drop to its own line. */
+.ig-card-name { display:flex; flex-wrap:wrap; align-items:center; gap:7px; font-size:15px; font-weight:620; color:var(--ig-text); }
 .ig-card-sub { font-size:12.5px; color:var(--ig-text-3); margin-top:2px; }
 .ig-new { font-size:10px; font-weight:700; letter-spacing:.06em; background:#dbeafe; color:#1a3fa8;
           border-radius:4px; padding:2px 5px; }
@@ -181,7 +186,10 @@
 .ig-dr-head h3 { margin:0; font-size:17px; font-weight:620; color:var(--ig-text); }
 .ig-dr-head .ig-card-sub { margin-top:3px; }
 .ig-dr-x { margin-left:auto; border:0; background:transparent; color:var(--ig-text-3);
-           font-size:22px; line-height:1; cursor:pointer; padding:2px 6px; border-radius:6px; }
+           font-size:22px; line-height:1; cursor:pointer; border-radius:6px;
+           /* 28px square: a 21px target is under the 24px WCAG 2.2 AA minimum. */
+           min-width:28px; min-height:28px; display:inline-flex;
+           align-items:center; justify-content:center; padding:0; }
 .ig-dr-x:hover { background:var(--ig-bg); color:var(--ig-text); }
 .ig-dr-body { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:20px; }
 .ig-dr-foot { display:flex; gap:10px; align-items:center; padding:14px 20px; border-top:1px solid var(--ig-border); background:var(--ig-card); }
@@ -270,3 +278,7 @@
 .ig-confirm .ig-btn:hover:not(:disabled) { background: var(--ig-card); }
 .ig-confirm .ig-btn-danger:hover:not(:disabled) { background: transparent; }
 .ig .ig-secret button:hover:not(:disabled) { background: var(--ig-card); }
+
+/* The browser default checkbox renders 13x13, under the 24px minimum target
+   size in WCAG 2.2 AA (2.5.8). Size them explicitly. */
+.ig-toggle input[type=checkbox]{width:24px;height:24px;min-width:24px;min-height:24px;margin:0;accent-color:var(--ig-solid);cursor:pointer;flex:none}
