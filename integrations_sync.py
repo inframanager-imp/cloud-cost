@@ -260,15 +260,46 @@ def _sync_openai(tenant_id):
 
 
 def _sync_atlassian(tenant_id):
-    from database import get_cloud_providers
+    """Same DELETE-then-INSERT the auto-sync loop does (app.py, ATLASSIAN
+    branch): fetch_atlassian_costs only returns tuples, it persists nothing,
+    so a sync that merely called it reported a count and wrote no rows."""
+    from datetime import datetime
+    from database import (get_cloud_providers, get_cloud_provider, get_db,
+                          update_cloud_provider_sync_time)
     from atlassian_fetcher import fetch_atlassian_costs
     provs = [p for p in (get_cloud_providers(tenant_id=tenant_id) or [])
-             if p.get("provider_type") == "atlassian"]
+             if p.get("provider_type") == "atlassian" and p.get("enabled")]
     if not provs:
         raise SyncError("No Atlassian provider is configured on the Cloud Providers page.")
+
+    month_start = datetime.utcnow().strftime("%Y-%m-01")
+    today = datetime.utcnow().strftime("%Y-%m-%d")
     total = 0
     for p in provs:
-        total += len(fetch_atlassian_costs(p, "", "") or [])
+        # The list query deliberately omits credentials; fetch the full row.
+        full = get_cloud_provider(p["id"], tenant_id=tenant_id) or p
+        try:
+            records = fetch_atlassian_costs(full, "", "") or []
+        except Exception as exc:
+            update_cloud_provider_sync_time(p["id"], error=str(exc)[:240])
+            raise
+        conn = get_db()
+        try:
+            conn.execute(
+                "DELETE FROM cost_data WHERE date>=? AND date<=? AND cloud_provider='atlassian' "
+                "AND subscription_id=? AND tenant_id IS ?",
+                (month_start, today, full.get("provider_id"), tenant_id))
+            if records:
+                conn.executemany(
+                    "INSERT INTO cost_data (date,resource_group,service_name,resource_type,"
+                    "resource_name,meter_category,meter_subcategory,cost,currency,subscription_id,"
+                    "tags,cloud_provider,tenant_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [tuple(r) + (tenant_id,) for r in records])
+            conn.commit()
+        finally:
+            conn.close()
+        update_cloud_provider_sync_time(p["id"], error=None)
+        total += len(records)
     return "Atlassian synced: %d cost record(s)." % total
 
 

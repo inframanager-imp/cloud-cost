@@ -4686,6 +4686,19 @@ def _run_auto_sync():
         # Integrations have no row in `budgets`, so their budget breaches
         # and renewal reminders are swept here, once per tick for every
         # tenant. Each alert is logged and fires only once per key.
+        # Manual and hand-tracked tools write their cost row only when saved,
+        # so the 1st of the month would otherwise drop them from Cost Data
+        # until someone re-saved. Re-create this month's row and advance any
+        # renewal date that has passed. Runs before the alert sweep so a
+        # budget check sees the row it is about to judge.
+        try:
+            _rf = roll_forward_integration_costs()
+            if _rf.get("written") or _rf.get("renewals"):
+                print(f"[Integrations] Roll-forward: {_rf.get('written', 0)} cost row(s), "
+                      f"{_rf.get('renewals', 0)} renewal date(s)")
+        except Exception as _rf_err:
+            print(f"[Integrations] Roll-forward failed: {type(_rf_err).__name__}")
+
         try:
             check_integration_alerts()
         except Exception as _ia_err:
@@ -6755,7 +6768,7 @@ def _sync_manual_saas_cost(tenant_id):
 
 
 # ── Integrations page (registry-driven) ──────────────────────────────────
-from integrations_api import register_integrations_api
+from integrations_api import register_integrations_api, roll_forward_integration_costs
 from database import update_integration_settings as _upd_intg_settings
 
 register_integrations_api(

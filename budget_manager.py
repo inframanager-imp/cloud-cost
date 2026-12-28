@@ -539,13 +539,21 @@ def check_integration_alerts(tenant_filter: int = None) -> list:
                          ("Plan", row.get("plan") or "—"),
                          ("Seats", str(int(float(row.get("seats") or 0))))],
                         "#b91c1c"))
-                conn.execute(
-                    "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
-                    "VALUES (?,?,?,?,?)",
-                    (tid, tool_id, "budget", key, datetime.utcnow().isoformat()))
-                conn.commit()
-                fired.append({"tenant_id": tid, "tool": tool_id, "kind": "budget",
-                              "spend": spend, "budget": budget, "emailed": sent})
+                # Logged only once it has really gone out. A failed send is
+                # retried next tick instead of silencing the breach for the month.
+                if sent:
+                    conn.execute(
+                        "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
+                        "VALUES (?,?,?,?,?)",
+                        (tid, tool_id, "budget", key, datetime.utcnow().isoformat()))
+                    conn.commit()
+                    fired.append({"tenant_id": tid, "tool": tool_id, "kind": "budget",
+                                  "spend": spend, "budget": budget, "emailed": True})
+                elif _integration_smtp(tid) is not None:
+                    # SMTP is configured but the send failed: say so. A tenant
+                    # with no SMTP at all is skipped quietly -- that is their choice.
+                    print("[Integrations] %s budget alert (tenant %s) not sent; will retry"
+                          % (tool_id, tid))
 
         # ── renewal ─────────────────────────────────────────────────────────
         renewal = (row.get("renewal") or "").strip()
@@ -571,13 +579,17 @@ def check_integration_alerts(tenant_filter: int = None) -> list:
                              ("Billing cycle", (row.get("cycle") or "monthly").capitalize()),
                              ("Monthly equivalent", "$%.2f" % monthly)],
                             "#b45309"))
-                    conn.execute(
-                        "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
-                        "VALUES (?,?,?,?,?)",
-                        (tid, tool_id, "renewal", renewal[:10], datetime.utcnow().isoformat()))
-                    conn.commit()
-                    fired.append({"tenant_id": tid, "tool": tool_id, "kind": "renewal",
-                                  "days": days, "emailed": sent})
+                    if sent:
+                        conn.execute(
+                            "INSERT INTO integration_alert_log (tenant_id, tool_id, kind, alert_key, sent_at) "
+                            "VALUES (?,?,?,?,?)",
+                            (tid, tool_id, "renewal", renewal[:10], datetime.utcnow().isoformat()))
+                        conn.commit()
+                        fired.append({"tenant_id": tid, "tool": tool_id, "kind": "renewal",
+                                      "days": days, "emailed": True})
+                    elif _integration_smtp(tid) is not None:
+                        print("[Integrations] %s renewal reminder (tenant %s) not sent; will retry"
+                              % (tool_id, tid))
 
     conn.close()
     if fired:
