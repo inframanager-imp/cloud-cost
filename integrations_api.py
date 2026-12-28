@@ -40,6 +40,10 @@ _LEGACY_MIRROR = {"twilio", "sendgrid", "chatgpt", "openai", "cursor", "atlassia
 # sync; this page reflects that row rather than taking ownership of it.
 _EXTERNAL_CREDS = {"atlassian"}
 
+# The legacy twilio/sendgrid mirror from app.py, captured at registration so
+# the scheduler's roll-forward can re-run it without importing app.
+_legacy_mirror_fn = None
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -131,11 +135,95 @@ def _safe_error(exc):
     return msg[:240]
 
 
+# ── scheduler job ────────────────────────────────────────────────────────────
+
+def _add_months(d, n):
+    import calendar
+    m0 = d.month - 1 + n
+    y, m = d.year + m0 // 12, m0 % 12 + 1
+    return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def _next_renewal(due, cycle, today):
+    """First renewal on or after today, stepping by the billing cycle."""
+    step = 12 if (cycle or "monthly") == "annual" else 1
+    for _ in range(600):                      # bounded: 50 years of monthly steps
+        if due >= today:
+            return due
+        due = _add_months(due, step)
+    return due
+
+
+def roll_forward_integration_costs():
+    """Run from the scheduler tick.
+
+    _mirror_cost only runs when a tool is saved, so without this every manual
+    and hand-tracked tool would disappear from Cost Data on the 1st of each
+    month until someone re-opened its drawer. This writes the current month's
+    row for any connected tool that lacks one, and advances a renewal date that
+    has passed by its billing cycle so the next reminder can fire.
+
+    Idempotent: it writes only what is missing, so a 30-minute tick is fine.
+    """
+    from datetime import date
+    conn = get_db()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM tenant_integrations WHERE connected=1").fetchall()]
+    except Exception:
+        conn.close()
+        return {"written": 0, "renewals": 0}
+
+    month = _month_start()
+    today = date.today()
+    todo, legacy_tenants, renew = [], set(), []
+    for row in rows:
+        tid, tool_id = row.get("tenant_id"), row.get("tool_id")
+        monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+        if monthly > 0:
+            have = conn.execute(
+                "SELECT 1 FROM cost_data WHERE cloud_provider=? AND date>=? "
+                "AND tenant_id IS ? LIMIT 1", (tool_id, month, tid)).fetchone()
+            if not have:
+                if tool_id in ("twilio", "sendgrid"):
+                    legacy_tenants.add(tid)          # app.py's mirror owns these
+                elif tool_id not in _LEGACY_MIRROR:
+                    todo.append((tid, tool_id, row))  # the rest come from live syncs
+        ren = (row.get("renewal") or "").strip()[:10]
+        if ren:
+            try:
+                due = datetime.strptime(ren, "%Y-%m-%d").date()
+            except ValueError:
+                due = None
+            if due and due < today:
+                renew.append((row["id"], _next_renewal(due, row.get("cycle"), today)))
+
+    for row_id, new_due in renew:
+        conn.execute("UPDATE tenant_integrations SET renewal=? WHERE id=?",
+                     (new_due.isoformat(), row_id))
+    if renew:
+        conn.commit()
+    conn.close()
+
+    for tid, tool_id, row in todo:
+        _mirror_cost(tid, tool_id, row)
+    for tid in legacy_tenants:
+        if _legacy_mirror_fn:
+            try:
+                _legacy_mirror_fn(tid)
+            except Exception as exc:
+                print("[Integrations] legacy roll-forward failed for tenant %s: %s"
+                      % (tid, type(exc).__name__))
+    return {"written": len(todo) + len(legacy_tenants), "renewals": len(renew)}
+
+
 # ── registration ─────────────────────────────────────────────────────────────
 
 def register_integrations_api(app, login_required, current_tenant_id,
                               legacy_manual_mirror=None, get_integration_settings=None,
                               save_integration_settings=None):
+    global _legacy_mirror_fn
+    _legacy_mirror_fn = legacy_manual_mirror
 
     def _write_through_legacy(tenant_id, tool_id, row):
         """twilio / sendgrid still mirror their cost from integration_settings;
