@@ -5466,7 +5466,8 @@ def _is_duplicate_object(exc):
     if code in _DUPLICATE_OBJECT_CODES:
         return True
     msg = str(exc).lower()
-    return "already exists" in msg or "duplicate key" in msg
+    return ("already exists" in msg or "duplicate key" in msg
+            or "unique constraint failed" in msg)          # sqlite
 
 
 def _try_ddl(conn, sql):
@@ -5835,6 +5836,21 @@ def upsert_tenant_integration(tenant_id, tool_id, fields, credentials=None):
     when given (secrets must already be encrypted by the caller); omit it to
     leave saved credentials untouched."""
     conn = get_db()
+    try:
+        try:
+            return _upsert_tenant_integration(conn, tenant_id, tool_id, fields, credentials)
+        except Exception as exc:
+            if not _is_duplicate_object(exc):
+                raise
+            # A double-submit inserted the row between our SELECT and INSERT.
+            # It exists now, so the second pass takes the UPDATE branch.
+            conn.rollback()
+            return _upsert_tenant_integration(conn, tenant_id, tool_id, fields, credentials)
+    finally:
+        conn.close()
+
+
+def _upsert_tenant_integration(conn, tenant_id, tool_id, fields, credentials):
     existing = conn.execute(
         "SELECT id, credentials_json FROM tenant_integrations WHERE tenant_id IS ? AND tool_id=?",
         (tenant_id, tool_id),
@@ -5880,27 +5896,30 @@ def upsert_tenant_integration(tenant_id, tool_id, fields, credentials=None):
         )
         row_id = cur.lastrowid
     conn.commit()
-    conn.close()
     return row_id
 
 
 def delete_tenant_integration(tenant_id, tool_id):
     conn = get_db()
-    conn.execute("DELETE FROM tenant_integrations WHERE tenant_id IS ? AND tool_id=?",
-                 (tenant_id, tool_id))
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("DELETE FROM tenant_integrations WHERE tenant_id IS ? AND tool_id=?",
+                     (tenant_id, tool_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def record_integration_sync(tenant_id, tool_id, error=None):
     conn = get_db()
-    conn.execute(
-        "UPDATE tenant_integrations SET last_synced_at=?, last_sync_error=? "
-        "WHERE tenant_id IS ? AND tool_id=?",
-        (datetime.utcnow().isoformat(), error or "", tenant_id, tool_id),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute(
+            "UPDATE tenant_integrations SET last_synced_at=?, last_sync_error=? "
+            "WHERE tenant_id IS ? AND tool_id=?",
+            (datetime.utcnow().isoformat(), error or "", tenant_id, tool_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@ _SECRETISH = re.compile(
 )
 
 
+_GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
 def _clean_error(exc, limit=240):
     """Turn an exception into a short, secret-free message."""
     msg = str(exc) or exc.__class__.__name__
@@ -206,6 +209,13 @@ def _validate_azure(credentials, provider_id):
     def authenticate():
         if not (az_tenant and client_id and secret):
             raise ValueError("Tenant ID, Client ID and Client secret are all required")
+        # Both go into request URLs, so check them here and not only in the browser.
+        # A tenant may also be a verified domain (contoso.onmicrosoft.com).
+        if not (_GUID.fullmatch(az_tenant)
+                or re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", az_tenant)):
+            raise ValueError("Tenant ID must be a GUID or a tenant domain")
+        if not _GUID.fullmatch(sub_id):
+            raise ValueError("Subscription ID must be a GUID")
         tok["t"] = get_access_token_for(az_tenant, client_id, secret, force_refresh=True)
         return True
 
@@ -281,7 +291,8 @@ def _validate_azure(credentials, provider_id):
 # ─── GCP ──────────────────────────────────────────────────────────────────────
 
 def _validate_gcp(credentials, provider_id):
-    from gcp_fetcher import _build_credentials, fetch_gcp_projects
+    from gcp_fetcher import (_build_credentials, fetch_gcp_projects,
+                             bq_table_ref, check_bq_name)
 
     run = _Runner()
     stats = {"accounts_found": "—", "mtd": "—", "data_from": "—"}
@@ -297,6 +308,7 @@ def _validate_gcp(credentials, provider_id):
             raise ValueError("Upload the service account JSON key")
         if not bq_project:
             raise ValueError("Project ID is required")
+        check_bq_name("project", bq_project)
         from google.cloud import bigquery
         creds = _build_credentials(sa_json)
         holder["client"] = bigquery.Client(project=bq_project, credentials=creds)
@@ -307,6 +319,7 @@ def _validate_gcp(credentials, provider_id):
     def permissions():
         if not dataset:
             raise ValueError("BigQuery dataset is required")
+        check_bq_name("dataset", dataset)
         holder["client"].get_dataset(f"{bq_project}.{dataset}")
         return True
 
@@ -323,6 +336,7 @@ def _validate_gcp(credentials, provider_id):
         if not table:
             raise ValueError(
                 "BigQuery table is required — pick the billing export table in this dataset")
+        table_ref = bq_table_ref(bq_project, dataset, table)
         client = holder["client"]
         today = date.today()
         sql = f"""
@@ -330,7 +344,7 @@ def _validate_gcp(credentials, provider_id):
               SUM(CASE WHEN DATE(usage_start_time) >= @mstart THEN cost ELSE 0 END) AS mtd,
               MIN(DATE(usage_start_time)) AS earliest,
               ANY_VALUE(currency) AS currency
-            FROM `{bq_project}.{dataset}.{table}`
+            FROM {table_ref}
             WHERE DATE(_PARTITIONTIME) >= DATE_SUB(@today, INTERVAL 400 DAY)
         """
         from google.cloud import bigquery as _bq
