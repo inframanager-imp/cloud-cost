@@ -76,6 +76,53 @@ def _credential_state(tool_id, creds):
     return out
 
 
+def _teams_summary(settings):
+    """Seats and monthly cost from the ChatGPT team editor. No member details:
+    the drawer only needs the totals."""
+    teams = []
+    for t in (settings or {}).get("openai_chatgpt_teams") or []:
+        try:
+            monthly = float(t.get("monthly") or 0)
+        except (TypeError, ValueError):
+            monthly = 0.0
+        members = len(t.get("members") or [])
+        teams.append({"name": t.get("name") or "ChatGPT", "monthly": round(monthly, 2),
+                      "seats": int(t.get("seats") or 0) or members, "members": members})
+    return {"teams": teams,
+            "seats": sum(t["seats"] for t in teams),
+            "monthly": round(sum(t["monthly"] for t in teams), 2)}
+
+
+def _teams_as_plan(summary, cycle):
+    """The same total as seats x cost, in the row's own billing cycle, so
+    reg.monthly_cost() gives it back to alerts and reminders."""
+    seats = summary["seats"] or (1 if summary["monthly"] else 0)
+    if not seats:
+        return 0, 0.0
+    return seats, summary["monthly"] * (12 if cycle == "annual" else 1) / seats
+
+
+def refresh_chatgpt_row(tenant_id, settings):
+    """Copy the team editor's totals onto the saved ChatGPT row, if there is one.
+
+    Budget alerts and renewal reminders read that row, so it has to follow the
+    teams whenever they change.
+    """
+    summary = _teams_summary(settings)
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT id, cycle FROM tenant_integrations "
+                           "WHERE tool_id='chatgpt' AND tenant_id IS ?", (tenant_id,)).fetchone()
+        if not row:
+            return
+        seats, cost = _teams_as_plan(summary, row["cycle"])
+        conn.execute("UPDATE tenant_integrations SET seats=?, cost=?, connected=? WHERE id=?",
+                     (seats, cost, 1 if summary["teams"] else 0, row["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _month_start():
     return datetime.utcnow().strftime("%Y-%m-01")
 
@@ -231,7 +278,7 @@ def _plan_roll_forward(conn, today):
 
 def register_integrations_api(app, login_required, current_tenant_id,
                               legacy_manual_mirror=None, get_integration_settings=None,
-                              save_integration_settings=None):
+                              save_integration_settings=None, chatgpt_mirror=None):
     global _legacy_mirror_fn
     _legacy_mirror_fn = legacy_manual_mirror
 
@@ -283,13 +330,19 @@ def register_integrations_api(app, login_required, current_tenant_id,
                     "its cost sync reads them from there."
                 )
 
-            monthly = reg.monthly_cost(row.get("seats"), row.get("cost"), row.get("cycle"))
+            seats = row.get("seats") or 0
+            monthly = reg.monthly_cost(seats, row.get("cost"), row.get("cycle"))
+            if entry.get("cost_owner") == "teams":
+                summary = _teams_summary(get_integration_settings(tid or 1))
+                is_connected = bool(summary["teams"])
+                seats, monthly = summary["seats"], summary["monthly"]
+                entry["teams"] = summary["teams"]
             actual = spend.get(tool_id, 0.0)
 
             entry["state"] = {
                 "connected": is_connected,
                 "plan": row.get("plan") or "",
-                "seats": row.get("seats") or 0,
+                "seats": seats,
                 "cost": row.get("cost") or 0,
                 "cycle": row.get("cycle") or "monthly",
                 "renewal": row.get("renewal") or "",
@@ -311,7 +364,7 @@ def register_integrations_api(app, login_required, current_tenant_id,
 
             if is_connected:
                 connected += 1
-                seats_total += float(row.get("seats") or 0)
+                seats_total += float(seats)
                 tracked += actual if actual > 0 else monthly
                 if row.get("alert_on"):
                     alerts_on += 1
@@ -371,7 +424,14 @@ def register_integrations_api(app, login_required, current_tenant_id,
             "connected": True,
         }
 
-        if t.get("manual") and fields["seats"] <= 0 and fields["cost"] <= 0:
+        if t.get("cost_owner") == "teams":
+            # Whatever seats or cost the caller sent, the teams decide.
+            summary = _teams_summary(get_integration_settings(tid or 1))
+            if not summary["teams"]:
+                return jsonify({"error": "Add at least one %s team first. Seats and cost "
+                                         "come from the team editor." % t["name"]}), 400
+            fields["seats"], fields["cost"] = _teams_as_plan(summary, fields["cycle"])
+        elif t.get("manual") and fields["seats"] <= 0 and fields["cost"] <= 0:
             return jsonify({"error": "This tool has no billing API, so plan and "
                                      "seat details are required."}), 400
 
@@ -497,6 +557,16 @@ def register_integrations_api(app, login_required, current_tenant_id,
         if not reg.tool(tool_id):
             return jsonify({"error": "Unknown integration"}), 404
         tid = current_tenant_id()
+        if reg.tool(tool_id).get("cost_owner") == "teams":
+            # The teams are the subscription. Leaving them would keep the tool
+            # connected and re-add its cost on the next scheduler tick.
+            try:
+                save_integration_settings(
+                    {"openai_chatgpt_teams": "", "openai_chatgpt_members": "",
+                     "openai_chatgpt_monthly": 0, "openai_chatgpt_seats": 0}, tid or 1)
+                chatgpt_mirror(tid)          # no teams left: clears this month's rows
+            except Exception as exc:
+                return jsonify({"error": _safe_error(exc)}), 500
         delete_tenant_integration(tid, tool_id)
         _mirror_cost(tid, tool_id, {"connected": False})
         _write_through_legacy(tid, tool_id, {"connected": False, "seats": 0, "cost": 0})

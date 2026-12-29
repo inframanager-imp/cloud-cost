@@ -6768,7 +6768,8 @@ def _sync_manual_saas_cost(tenant_id):
 
 
 # ── Integrations page (registry-driven) ──────────────────────────────────
-from integrations_api import register_integrations_api, roll_forward_integration_costs
+from integrations_api import (register_integrations_api, roll_forward_integration_costs,
+                              refresh_chatgpt_row)
 from database import update_integration_settings as _upd_intg_settings
 
 register_integrations_api(
@@ -6778,6 +6779,7 @@ register_integrations_api(
     legacy_manual_mirror=_sync_manual_saas_cost,
     get_integration_settings=get_integration_settings,
     save_integration_settings=_upd_intg_settings,
+    chatgpt_mirror=lambda tid: _apply_openai_chatgpt_cost(tid),
 )
 
 
@@ -6834,6 +6836,7 @@ def _apply_openai_chatgpt_cost(tenant_id):
         )
     conn.commit()
     conn.close()
+    refresh_chatgpt_row(tenant_id, s)   # alerts and reminders read these totals
 
 
 @app.route("/api/integrations/settings", methods=["POST"])
@@ -6879,6 +6882,11 @@ def api_update_integrations():
             if isinstance(v, str) and "••••" in v:
                 continue
             flat[col] = v
+    if "openai_chatgpt_teams" in flat:
+        # The team list replaces the old single-subscription columns. Left in
+        # place, they would bring a team back after the last one is removed.
+        flat.update({"openai_chatgpt_monthly": 0, "openai_chatgpt_seats": 0,
+                     "openai_chatgpt_members": ""})
     update_integration_settings(flat, current_tenant_id() or 1)
     # Mirror manual SaaS monthly costs (Twilio/SendGrid) into cost_data.
     try:
