@@ -208,12 +208,6 @@ def _test_docker(c):
     return _result(r, "Docker Hub accepted the organization token.", "Docker Hub")
 
 
-def _test_chatgpt(c):
-    # The ChatGPT workspace (Business/Enterprise) has no public seat/billing API.
-    return False, ("ChatGPT workspace seats are not exposed by any public API. "
-                   "Enter the plan and seat count instead.")
-
-
 def _test_perplexity(c):
     # Perplexity publishes no read-only validation endpoint; the only call that
     # would prove the key works is a billable completion, so we don't make one.
@@ -226,7 +220,7 @@ _TESTS = {
     "atlassian": _test_atlassian, "bitbucket": _test_bitbucket, "cursor": _test_cursor,
     "openai": _test_openai, "claude": _test_claude, "figma": _test_figma,
     "slack": _test_slack, "zoom": _test_zoom, "twilio": _test_twilio,
-    "sendgrid": _test_sendgrid, "docker": _test_docker, "chatgpt": _test_chatgpt,
+    "sendgrid": _test_sendgrid, "docker": _test_docker, 
     "perplexity": _test_perplexity,
 }
 

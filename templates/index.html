@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="/static/css/themes-trial.css?v=20260507n">
     <link rel="stylesheet" href="/static/css/appearance.css?v=20260507n">
     <link rel="stylesheet" href="/static/css/provider-wizard.css?v=20261217a">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/integrations.css') }}?v=20261221a">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/integrations.css') }}?v=20261229a">
     <script>
     (function () {
         var THEME_IDS = ['forest','ocean','ember','violet','rose','slate','aurora'];
@@ -6911,7 +6911,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
         h += '<div class="ig-dr-body">';
 
-        if (t.manual) {
+        var byTeam = t.cost_owner === 'teams';
+        var teams = t.teams || [];
+        if (byTeam) {
+            h += '<div class="ig-note ig-note-info">' + igEsc(t.name) + ' publishes no billing API. ' +
+                'Its seats and cost come from the teams you enter, split across each team\'s members.</div>';
+        } else if (t.manual) {
             h += '<div class="ig-note ig-note-warn"><strong>' + igEsc(t.name) +
                 ' publishes no billing API.</strong> Its cost is calculated from the plan and ' +
                 'seat count you enter below, so those fields are required.</div>';
@@ -6968,28 +6973,47 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         /* Multi-account editors that predate this page and still own their data.
-           The drawer holds one key per tool; these three support several
+           The drawer holds one key per tool; these two support several
            accounts/teams, so their existing editor stays reachable rather than
            being quietly dropped. */
-        if (t.id === 'openai' || t.id === 'cursor' || t.id === 'chatgpt') {
+        if (t.id === 'openai' || t.id === 'cursor') {
             h += '<div class="ig-group"><div class="ig-group-h">Advanced</div>' +
                 '<div class="ig-note ig-note-info">' + igEsc(t.name) +
-                ' supports several ' + (t.id === 'chatgpt' ? 'teams' : 'accounts') +
-                '. <button type="button" class="ig-link" onclick="igAdvanced(\'' + t.id +
-                '\')">Open the multi-' + (t.id === 'chatgpt' ? 'team' : 'account') +
-                ' editor</button></div></div>';
+                ' supports several accounts. <button type="button" class="ig-link" onclick="igAdvanced(\'' + t.id +
+                '\')">Open the multi-account editor</button></div></div>';
         }
 
+        /* teams: read-only here, edited in the team editor */
+        if (byTeam) {
+            h += '<div class="ig-group"><div class="ig-group-h">Teams &amp; cost</div>';
+            for (var k = 0; k < teams.length; k++) {
+                h += '<div class="ig-team"><span class="ig-team-n">' + igEsc(teams[k].name) + '</span>' +
+                    '<span class="ig-team-s">' + teams[k].seats + (teams[k].seats === 1 ? ' seat' : ' seats') +
+                    '</span><span class="ig-team-c">' + igMoney(teams[k].monthly) + '</span></div>';
+            }
+            if (teams.length) {
+                h += '<div class="ig-est"><span class="ig-est-l">Total per month</span>' +
+                    '<span class="ig-est-v">' + igMoney(st.estimated_monthly) + '</span></div>' +
+                    '<button type="button" class="ig-btn" id="ig-teams-btn" onclick="igAdvanced(\'' + t.id +
+                    '\')">Edit teams and members</button>';
+            } else {
+                h += '<div class="ig-hint">No teams yet. Add one to start tracking its cost. You can ' +
+                    'then set a renewal date, an owner and a budget alert here.</div>';
+            }
+            h += '</div>';
+        }
+        if (!byTeam || teams.length) {
+
         /* plan */
-        h += '<div class="ig-group"><div class="ig-group-h">Plan &amp; seats</div>' +
+        h += '<div class="ig-group"><div class="ig-group-h">' + (byTeam ? 'Plan' : 'Plan &amp; seats') + '</div>' +
             '<div class="ig-field"><label for="ig-plan">Plan</label>' +
             '<input type="text" id="ig-plan" value="' + igEsc(st.plan || '') + '" placeholder="e.g. Business"></div>' +
-            '<div class="ig-row2">' +
+            '<div class="ig-row2">' + (byTeam ? '' :
             '<div class="ig-field"><label for="ig-seats">Seats</label>' +
             '<input type="number" id="ig-seats" min="0" step="1" value="' + (st.seats || 0) + '" oninput="igEstimate()"></div>' +
             '<div class="ig-field"><label for="ig-cost">Cost per seat (USD)</label>' +
             '<input type="number" id="ig-cost" min="0" step="0.01" value="' + (st.cost || 0) + '" oninput="igEstimate()"></div>' +
-            '</div><div class="ig-row2">' +
+            '</div><div class="ig-row2">') +
             '<div class="ig-field"><label for="ig-cycle">Billing cycle</label>' +
             '<select id="ig-cycle" onchange="igEstimate()">' +
             '<option value="monthly"' + (st.cycle !== 'annual' ? ' selected' : '') + '>Monthly</option>' +
@@ -6998,8 +7022,8 @@ document.addEventListener('DOMContentLoaded', function() {
             '<input type="date" id="ig-renewal" value="' + igEsc(st.renewal || '') + '"></div></div>' +
             '<div class="ig-field"><label for="ig-owner">Owner email</label>' +
             '<input type="email" id="ig-owner" value="' + igEsc(st.owner || '') + '" placeholder="who.pays@company.com"></div>' +
-            '<div class="ig-est"><span class="ig-est-l">Estimated monthly cost</span>' +
-            '<span class="ig-est-v" id="ig-est">' + igMoney(st.estimated_monthly) + '</span></div></div>';
+            (byTeam ? '' : '<div class="ig-est"><span class="ig-est-l">Estimated monthly cost</span>' +
+            '<span class="ig-est-v" id="ig-est">' + igMoney(st.estimated_monthly) + '</span></div>') + '</div>';
 
         /* alerts */
         h += '<div class="ig-group" id="ig-group-budget"><div class="ig-group-h">Alerts</div>' +
@@ -7011,6 +7035,7 @@ document.addEventListener('DOMContentLoaded', function() {
             '<input type="checkbox" id="ig-remind"' + (st.remind_on ? ' checked' : '') + '></div>' +
             '<div class="ig-hint">Alerts and reminders go to the owner email above, through the ' +
             'existing Email Reports settings.</div></div>';
+        }
 
         h += '<div id="ig-dr-msg"></div>';
         h += '</div>';
@@ -7021,8 +7046,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         h += '<span class="ig-spacer"></span>' +
             '<button type="button" class="ig-btn" onclick="igCloseDrawer()">Cancel</button>' +
-            '<button type="button" class="ig-btn ig-btn-primary" id="ig-save-btn" onclick="igSave(\'' + t.id + '\')">' +
-            (st.connected ? 'Save changes' : (t.manual ? 'Save subscription' : 'Connect')) + '</button></div>';
+            (byTeam && !teams.length
+                ? '<button type="button" class="ig-btn ig-btn-primary" id="ig-teams-btn" onclick="igAdvanced(\'' + t.id + '\')">Add teams'
+                : '<button type="button" class="ig-btn ig-btn-primary" id="ig-save-btn" onclick="igSave(\'' + t.id + '\')">') +
+            (byTeam && !teams.length ? '' : st.connected ? 'Save changes' : (t.manual ? 'Save subscription' : 'Connect')) + '</button></div>';
 
         d.innerHTML = h;
         document.body.appendChild(scrim);
@@ -7032,6 +7059,7 @@ document.addEventListener('DOMContentLoaded', function() {
         document.addEventListener('keydown', igDrawerKeys, true);
         var focusTarget = focusGroup === 'budget' ? document.getElementById('ig-budget')
             : d.querySelector('.ig-dr-body input, .ig-dr-body select, .ig-dr-body button');
+        if (!focusTarget) focusTarget = document.getElementById('ig-teams-btn');
         if (focusTarget) focusTarget.focus();
     };
 
@@ -7263,7 +7291,8 @@ document.addEventListener('DOMContentLoaded', function() {
     window.igDisconnect = function (id) {
         var t = igById(id); if (!t) return;
         igConfirm('Disconnect ' + t.name + '?',
-            'Saved credentials and plan details for ' + t.name + ' are deleted, and its ' +
+            (t.cost_owner === 'teams' ? 'Its teams, member lists' : 'Saved credentials') +
+            ' and plan details for ' + t.name + ' are deleted, and its ' +
             'subscription cost stops being added to this month. Cost history already ' +
             'imported from the provider is kept.',
             'Disconnect').then(function (yes) {
@@ -7293,18 +7322,22 @@ document.addEventListener('DOMContentLoaded', function() {
     /* Hands off to the pre-existing per-tool modal for multi-account setups. */
     window.igAdvanced = function (id) {
         igCloseDrawer();
-        if (typeof loadIntegrations === 'function') {
-            Promise.resolve(loadIntegrations()).then(function () {
-                setTimeout(function () { if (typeof openIntgModal === 'function') openIntgModal(id); }, 120);
-            });
-        } else if (typeof openIntgModal === 'function') {
-            openIntgModal(id);
-        }
+        // Open only once the saved entries are in hand. An editor opened before
+        // that is blank, and saving a blank editor erases what was there.
+        loadIntegrations().then(function (ok) {
+            if (ok) openIntgModal(id);
+            else igToast('Could not load the saved settings. Try again.', false);
+        });
     };
 
     window.loadIntegrations = function() {
-        fetch('/api/integrations/settings').then(r => r.json()).then(data => {
+        let loaded = false;
+        const done = fetch('/api/integrations/settings').then(r => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        }).then(data => {
             _intgSettings = data;
+            loaded = true;
             const _intgConnected = {};
             ['bitbucket','cursor','openai','chatgpt','twilio','sendgrid'].forEach(tool => {
                 const cfg = tool === 'chatgpt' ? (data.openai || {}) : (data[tool] || {});
@@ -7389,8 +7422,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (oaiSyncBtn) oaiSyncBtn.style.display = 'none';
                 if (oaiDashEl) oaiDashEl.style.display = 'none';
             }
-        }).catch(() => {});
+        }).catch(() => {}).then(() => loaded);
         loadAtlassianCardCost();
+        return done;
     };
 
     // Cursor: live team total (from cursor_users via /api/cursor/summary).
@@ -7874,11 +7908,11 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!list) return;
         const el = document.createElement('div');
         el.className = 'cgpt-team';
-        el.style.cssText = 'border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--bg-subtle,#fafafa)';
+        el.style.cssText = 'border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px';
         el.innerHTML = `
             <div style="display:flex;gap:8px;align-items:center">
                 <input class="cgpt-name form-control" placeholder="Team name (e.g. Engineering)" value="${_cgptEsc(t.name)}" style="flex:1;font-weight:600">
-                <button type="button" class="btn btn-secondary" style="font-size:13px;padding:4px 10px;color:var(--danger,#e74c3c)" title="Remove team" onclick="this.closest('.cgpt-team').remove()">&times;</button>
+                <button type="button" class="btn btn-secondary" style="font-size:13px;padding:4px 10px" title="Remove team" aria-label="Remove team" onclick="this.closest('.cgpt-team').remove()">&times;</button>
             </div>
             <div style="display:flex;gap:10px">
                 <div style="flex:1">
@@ -7915,7 +7949,7 @@ document.addEventListener('DOMContentLoaded', function() {
         row.innerHTML = `
             <input class="cgpt-mname form-control" placeholder="Name" value="${_cgptEsc(m.name)}" style="flex:1;font-size:12px">
             <input class="cgpt-memail form-control" placeholder="email@company.com" value="${_cgptEsc(m.email)}" style="flex:1.3;font-size:12px">
-            <button type="button" class="btn btn-secondary" style="font-size:12px;padding:3px 8px;color:var(--danger,#e74c3c)" onclick="this.parentNode.remove()">&times;</button>`;
+            <button type="button" class="btn btn-secondary" style="font-size:12px;padding:3px 8px" aria-label="Remove member" onclick="this.parentNode.remove()">&times;</button>`;
         box.appendChild(row);
     };
     window.cgptImportMembers = function(btn) {
@@ -7931,7 +7965,9 @@ document.addEventListener('DOMContentLoaded', function() {
     };
     function _collectChatgptTeams() {
         return [...document.querySelectorAll('#chatgpt-teams-list .cgpt-team')].map(el => ({
-            name: (el.querySelector('.cgpt-name')?.value || '').trim(),
+            // A cost typed without a team name still counts; it used to be dropped.
+            name: (el.querySelector('.cgpt-name')?.value || '').trim()
+                || (parseFloat(el.querySelector('.cgpt-monthly')?.value) > 0 ? 'ChatGPT' : ''),
             monthly: parseFloat(el.querySelector('.cgpt-monthly')?.value) || 0,
             seats: parseInt(el.querySelector('.cgpt-seats')?.value) || 0,
             members: [...el.querySelectorAll('.cgpt-mrow')].map(r => ({
@@ -8103,6 +8139,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }).then(r => r.json()).then(() => {
             _showMsg(tool, 'Settings saved successfully.', true);
             loadIntegrations();
+            if (tool === 'chatgpt') loadIntegrationsPage();   // its card reads the teams
             setTimeout(() => closeIntgModal(tool), 900);
         }).catch(() => _showMsg(tool, 'Failed to save settings.', false));
     };
