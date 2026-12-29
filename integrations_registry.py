@@ -37,10 +37,6 @@ AUTH = {
         {"id": "token", "label": "Admin API key", "secret": True, "req": True, "ph": "sk-admin-…",
          "hint": "Requires an Admin key to read usage and costs."},
     ],
-    "chatgpt": [
-        {"id": "ws", "label": "Workspace ID", "mono": True, "req": True},
-        {"id": "token", "label": "Admin / Compliance API key", "secret": True, "req": True},
-    ],
     "claude": [
         # Not required: the Admin API identifies the organisation from the key
         # itself, so this is a label for your own reference only.
@@ -111,7 +107,10 @@ TOOLS = [
      "desc": "API costs by project, model and API key from the OpenAI usage API.",
      "feats": ["API cost", "Token usage", "Model breakdown"]},
     {"id": "chatgpt", "name": "ChatGPT", "sub": "Business / Enterprise", "cat": "AI",
-     "bill": "Per seat", "dark": True, "sync": "manual",
+     "bill": "Per seat", "dark": True, "manual": True, "sync": "manual",
+     # Seats and cost belong to the team editor (integration_settings), which
+     # splits them per member. The drawer shows those figures, never edits them.
+     "cost_owner": "teams",
      "desc": "ChatGPT workspace seats with per-member allocation.",
      "feats": ["Seat cost", "Per-member split", "Unused seats"]},
     {"id": "perplexity", "name": "Perplexity AI", "sub": "Pro & API", "cat": "AI",
