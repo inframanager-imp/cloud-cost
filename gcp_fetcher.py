@@ -38,6 +38,7 @@ Billing lag: GCP typically delays billing data by 24-72 hours.
 
 import json
 import os
+import re
 from datetime import datetime, timedelta
 
 BILLING_LAG_HOURS = 72
@@ -70,6 +71,39 @@ def _build_credentials(service_account_json: dict):
 
 # ─── Mode A: BigQuery export ──────────────────────────────────────────────────
 
+# BigQuery cannot bind a table name as a query parameter, so it has to be
+# spliced into the SQL. These patterns admit every legal billing-export name
+# (including a trailing * wildcard) and nothing that can close the backticks.
+_BQ_PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_-]*")
+_BQ_DATASET = re.compile(r"[A-Za-z0-9_]+")
+_BQ_TABLE = re.compile(r"[\w *$-]+")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def check_bq_name(kind, value):
+    """Return value if it is a safe BigQuery project/dataset/table name."""
+    pattern = {"project": _BQ_PROJECT, "dataset": _BQ_DATASET, "table": _BQ_TABLE}[kind]
+    value = str(value or "").strip()
+    if not pattern.fullmatch(value):
+        raise ValueError("BigQuery %s name is missing or contains characters that are "
+                         "not allowed" % kind)
+    return value
+
+
+def bq_table_ref(project, dataset, table):
+    """Backticked `project.dataset.table`, safe to splice into SQL."""
+    return "`%s.%s.%s`" % (check_bq_name("project", project),
+                           check_bq_name("dataset", dataset),
+                           check_bq_name("table", table))
+
+
+def _iso_date(value):
+    value = str(value or "")[:10]
+    if not _ISO_DATE.fullmatch(value):
+        raise ValueError("Dates must be YYYY-MM-DD")
+    return value
+
+
 def _fetch_via_bigquery(credentials_cfg: dict, date_from: str, date_to: str, project_id: str) -> list:
     # Check configuration first — a connected provider with no dataset/table is
     # "pending" (export not set up yet), not a failure. Do this before touching
@@ -82,6 +116,10 @@ def _fetch_via_bigquery(credentials_cfg: dict, date_from: str, date_to: str, pro
             "table once Billing export to BigQuery is enabled."
         )
 
+    bq_project = credentials_cfg.get("project_id", project_id)
+    full_table = bq_table_ref(bq_project, dataset, table)
+    date_from, date_to = _iso_date(date_from), _iso_date(date_to)
+
     try:
         from google.cloud import bigquery
     except ImportError:
@@ -89,15 +127,12 @@ def _fetch_via_bigquery(credentials_cfg: dict, date_from: str, date_to: str, pro
             "google-cloud-bigquery is not installed. Run: pip install google-cloud-bigquery"
         )
 
-    bq_project = credentials_cfg.get("project_id", project_id)
     sa_json = credentials_cfg.get("service_account_json")
     if sa_json:
         creds = _build_credentials(sa_json)
         client = bigquery.Client(project=bq_project, credentials=creds)
     else:
         client = bigquery.Client(project=bq_project)
-
-    full_table = f"`{bq_project}.{dataset}.{table}`"
 
     # Detailed export tables contain 'resource' in the name:
     # gcp_billing_export_resource_v1_XXXXXX_XXXXXX_XXXXXX

@@ -65,18 +65,27 @@ def _load_key():
         directory = os.path.dirname(path)
         if directory and not os.path.isdir(directory):
             os.makedirs(directory, exist_ok=True)
-        # Write restrictively, then move into place.
-        tmp = path + ".tmp"
+        # Several workers can boot at once on a fresh install. Each writes its
+        # own temp file, then link() publishes it only if no key exists yet, so
+        # exactly one wins and the rest adopt it. A plain rename would let the
+        # last writer replace a key another worker had already encrypted with.
+        tmp = "%s.%d.tmp" % (path, os.getpid())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, key)
         finally:
             os.close(fd)
-        os.replace(tmp, path)
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            os.link(tmp, path)
+        except FileExistsError:
+            with open(path, "rb") as fh:
+                key = fh.read().strip()
+            if not key:
+                raise RuntimeError("the credential key file is empty: %s" % path)
+            _cached["key"], _cached["source"] = key, "file"
+            return key
+        finally:
+            os.unlink(tmp)
         _cached["key"], _cached["source"] = key, "file(new)"
         print("[Crypto] Generated a new credential key at %s" % path)
         return key
