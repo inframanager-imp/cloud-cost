@@ -77,7 +77,8 @@ AUTH = {
     ],
     "docker": [
         {"id": "org", "label": "Organization name", "mono": True, "req": True},
-        {"id": "token", "label": "Organization access token", "secret": True, "req": True},
+        {"id": "token", "label": "Organization access token", "secret": True, "req": True,
+         "hint": "An organization token, not a personal one: personal tokens belong to a username."},
     ],
 }
 

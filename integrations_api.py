@@ -168,14 +168,35 @@ def roll_forward_integration_costs():
     from datetime import date
     conn = get_db()
     try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM tenant_integrations WHERE connected=1").fetchall()]
-    except Exception:
+        todo, legacy_tenants, renewals = _plan_roll_forward(conn, date.today())
+    finally:
         conn.close()
-        return {"written": 0, "renewals": 0}
 
+    written = 0
+    for tid, tool_id, row in todo:
+        # One bad row must not cost every other tenant its month.
+        try:
+            _mirror_cost(tid, tool_id, row)
+            written += 1
+        except Exception as exc:
+            print("[Integrations] roll-forward failed for %s (tenant %s): %s"
+                  % (tool_id, tid, type(exc).__name__))
+    for tid in legacy_tenants:
+        if _legacy_mirror_fn:
+            try:
+                _legacy_mirror_fn(tid)
+                written += 1
+            except Exception as exc:
+                print("[Integrations] legacy roll-forward failed for tenant %s: %s"
+                      % (tid, type(exc).__name__))
+    return {"written": written, "renewals": renewals}
+
+
+def _plan_roll_forward(conn, today):
+    """Advance passed renewals; return (rows to mirror, legacy tenants, renewals)."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM tenant_integrations WHERE connected=1").fetchall()]
     month = _month_start()
-    today = date.today()
     todo, legacy_tenants, renew = [], set(), []
     for row in rows:
         tid, tool_id = row.get("tenant_id"), row.get("tool_id")
@@ -203,18 +224,7 @@ def roll_forward_integration_costs():
                      (new_due.isoformat(), row_id))
     if renew:
         conn.commit()
-    conn.close()
-
-    for tid, tool_id, row in todo:
-        _mirror_cost(tid, tool_id, row)
-    for tid in legacy_tenants:
-        if _legacy_mirror_fn:
-            try:
-                _legacy_mirror_fn(tid)
-            except Exception as exc:
-                print("[Integrations] legacy roll-forward failed for tenant %s: %s"
-                      % (tid, type(exc).__name__))
-    return {"written": len(todo) + len(legacy_tenants), "renewals": len(renew)}
+    return todo, legacy_tenants, len(renew)
 
 
 # ── registration ─────────────────────────────────────────────────────────────
@@ -433,7 +443,16 @@ def register_integrations_api(app, login_required, current_tenant_id,
         for f in reg.auth_fields(tool_id):
             fid = f["id"]
             val = (incoming.get(fid) or "").strip()
-            creds[fid] = val or crypto_box.decrypt(saved.get(fid, ""))
+            if not val:
+                try:
+                    val = crypto_box.decrypt(saved.get(fid, ""))
+                except Exception:
+                    # Key lost, rotated or malformed. The value is unreadable, so
+                    # the only way forward is for the user to enter it again.
+                    return jsonify({"ok": False, "message":
+                                    "The saved %s can no longer be decrypted. Use Replace "
+                                    "to enter it again." % f["label"]})
+            creds[fid] = val
 
         from integrations_sync import test_connection
         try:

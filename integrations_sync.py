@@ -195,9 +195,17 @@ def _test_sendgrid(c):
 
 
 def _test_docker(c):
-    r = requests.get("https://hub.docker.com/v2/orgs/%s" % c.get("org", ""),
-                     headers=_hdr(c.get("token", ""), scheme="Bearer"), timeout=TIMEOUT)
-    return _result(r, "Docker organization reachable.", "Docker Hub")
+    # Hub does not accept an access token as a Bearer credential directly: it is
+    # exchanged for a short-lived JWT, with the organization name as identifier.
+    # A successful exchange is the proof. What the token may read depends on the
+    # scopes it was given, so no further endpoint is called.
+    r = requests.post("https://hub.docker.com/v2/auth/token",
+                      json={"identifier": c.get("org", ""), "secret": c.get("token", "")},
+                      timeout=TIMEOUT)
+    if r.status_code == 401:
+        return False, ("Docker Hub rejected the credentials (HTTP 401). Check the organization "
+                       "name, and that this is an organization access token, not a personal one.")
+    return _result(r, "Docker Hub accepted the organization token.", "Docker Hub")
 
 
 def _test_chatgpt(c):
